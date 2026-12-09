@@ -19,12 +19,13 @@ class RunnerThread(threading.Thread):
         tasks: list[TaskConfig],
         channel: Channel,
         one_shot: bool = False,
+        wait_first: bool = False,
     ):
         super().__init__(daemon=True)
         self.channel = channel
         self.stop_event = threading.Event()
         self.runner = Runner(
-            cfg, tasks, one_shot=one_shot,
+            cfg, tasks, one_shot=one_shot, wait_first=wait_first,
             stop_event=self.stop_event,
             # 狀態列的一句話
             status_hook=lambda text: channel.send("status", text),

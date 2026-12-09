@@ -789,7 +789,8 @@ def cmd_run(args) -> int:
 
     try:
         return Runner(cfg, tasks, one_shot=one_shot, dry_run=args.dry_run,
-                      interactive=True).run()
+                      interactive=True,
+                      wait_first=args.wait and not one_shot).run()
     except ScriptError as e:
         print(f"[失敗] {e}")
         return 1
@@ -921,6 +922,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument(
         "--once", action="store_true",
         help="只跑一輪就結束，忽略 config 的每日排程",
+    )
+    sp.add_argument(
+        "--wait", action="store_true",
+        help="啟動時不先跑，等到下一個排定時刻；今天錯過的接在那一格之後補跑",
     )
     sp.set_defaults(func=cmd_run)
 

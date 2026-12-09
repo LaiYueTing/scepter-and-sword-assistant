@@ -292,7 +292,8 @@ class Api:
 
         from .runner import RunnerThread          # 延後載入 cv2
         self._runner = RunnerThread(
-            cfg, tasks, self._channel, one_shot=bool(params.get("once")))
+            cfg, tasks, self._channel, one_shot=bool(params.get("once")),
+            wait_first=bool(params.get("wait")) and not params.get("once"))
         self._runner.start()
         self._channel.send("running", True)
         return {}

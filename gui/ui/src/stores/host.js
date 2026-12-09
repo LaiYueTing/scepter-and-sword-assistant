@@ -173,8 +173,9 @@ export const useHostStore = defineStore('host', {
       this.daily = await this.call('daily_reset', { key })
     },
 
-    async start(once = false, only = '') {
-      await this.call('start', { once, only })
+    /** `wait`：待命啟動，不先跑，等到下一個排定時刻。 */
+    async start(once = false, only = '', wait = false) {
+      await this.call('start', { once, only, wait })
     },
 
     async stop() {

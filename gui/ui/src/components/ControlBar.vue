@@ -1,7 +1,16 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { NTooltip, useMessage } from 'naive-ui'
-import { CircleX, FolderOpen, Play, Settings2, SkipForward, Sparkles, Square } from 'lucide-vue-next'
+import {
+  CircleX,
+  Clock,
+  FolderOpen,
+  Play,
+  Settings2,
+  SkipForward,
+  Sparkles,
+  Square,
+} from 'lucide-vue-next'
 import { useHostStore } from '../stores/host'
 
 const emit = defineEmits(['open-options'])
@@ -26,10 +35,10 @@ const whyDisabled = computed(() => {
   return ''
 })
 
-async function run(once) {
+async function run(once, wait = false) {
   starting.value = true
   try {
-    await host.start(once)
+    await host.start(once, '', wait)
   } catch (e) {
     message.error(e.message)
   } finally {
@@ -99,6 +108,18 @@ async function stop() {
       </template>
       <!-- ⚠ 停用的按鈕要寫出原因。 -->
       {{ whyDisabled }}
+    </NTooltip>
+
+    <NTooltip trigger="hover">
+      <template #trigger>
+        <button class="nc-btn" :disabled="startDisabled" @click="run(false, true)">
+          <Clock :size="15" /> 待命
+        </button>
+      </template>
+      {{
+        whyDisabled ||
+        '現在不跑，等到下一個排定時刻才開始。今天已經錯過的腳本，接在那一輪之後補跑'
+      }}
     </NTooltip>
 
     <NTooltip trigger="hover">

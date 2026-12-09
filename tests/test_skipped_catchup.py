@@ -7,6 +7,8 @@
   2. 今天還有下一格的不補（討伐 12:30 跳過、21:00 還沒到）
   3. 昨天跳過的不補、手動加入的不記、catch_up 關掉的不記
   4. 待命啟動：第一輪等排定時刻，今天錯過的排在那一輪之後，啟動時不連線
+  5. 兩個排定時刻之間定期試連，連上就先補跑
+  6. 啟動時連不上不結束排程，佇列記成跳過
 """
 import os
 import sys
@@ -61,8 +63,8 @@ for when, task in [(at(8, 5), dungeon), (at(9, 0), chores), (at(9, 30), daily),
     r._skip(when, task)
 queue: list[TaskConfig] = []
 r._recover_skipped(queue, raid, now=at(21, 0, DAY))
-check("21:00 連上時補跑副本、雜務、每日活動（不重複）",
-      names(queue) == ["dungeon", "chores", "daily"], str(names(queue)))
+check("21:00 連上時補跑雜務、每日活動、副本（最近跳過的先跑，不重複）",
+      names(queue) == ["chores", "daily", "dungeon"], str(names(queue)))
 check("補完就清掉，不會再補一次", not r._skipped)
 
 r = runner()
@@ -163,6 +165,111 @@ finally:
     runner_mod.Script.load = orig_load
 check("啟動時不連線", FakeDevice.connects == 0, f"連線 {FakeDevice.connects} 次")
 check("佇列只有今天錯過的，不先跑清單第一個", calls == ["dungeon"], str(calls))
+
+
+print("兩個排定時刻之間試連")
+
+from datetime import timedelta                       # noqa: E402
+
+
+class FlakyDevice:
+    """前 n 次連線失敗。"""
+
+    def __init__(self, fails):
+        self.fails, self.calls = fails, 0
+
+    def connect(self):
+        from core.adb import AdbError
+        self.calls += 1
+        if self.calls <= self.fails:
+            raise AdbError("連不上")
+
+
+def probing_runner(now: datetime) -> tuple[Runner, list]:
+    """12/03 的形狀，現在是 now。_sleep_until 直接睡到 wake（或排定時刻）。"""
+    r = runner()
+    for when, task in [(at(8, 5), dungeon), (at(9, 0), chores), (at(9, 30), daily)]:
+        r._skip(when, task)
+    clock = {"now": now}
+    slept: list = []
+
+    class FakeDT(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock["now"]
+
+    def sleep(when, task, wake=None):
+        slept.append(wake)
+        clock["now"] = wake if wake is not None else when
+        return True
+
+    r._sleep_until = sleep
+    return r, slept, clock, FakeDT
+
+
+orig_dt = runner_mod.datetime
+r, slept, clock, FakeDT = probing_runner(at(10, 0))
+runner_mod.datetime = FakeDT
+try:
+    dev = FlakyDevice(fails=2)          # 10:10、10:20 連不上，10:30 連上
+    got = r._wait_for_next(dev, TASKS)
+finally:
+    runner_mod.datetime = orig_dt
+check("連上之後先補最近跳過的（每日活動）", got is daily, got and got.name)
+check("每 10 分鐘試一次，第三次連上",
+      dev.calls == 3 and clock["now"] == at(10, 30), f"{dev.calls} 次，{clock['now']:%H:%M}")
+check("剩下的留給 _recover_skipped 接上", len(r._skipped) == 3)
+
+# 跳過的都還有下一格（討伐 12:30 跳過、21:00 還沒到）：不提早試連，等排定時刻
+r = runner()
+r._skip(at(12, 30), raid)
+clock = {"now": at(13, 0)}
+woke: list = []
+
+
+class FakeDT2(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return clock["now"]
+
+
+def sleep2(when, task, wake=None):
+    woke.append(wake)
+    clock["now"] = when
+    return True
+
+
+r._sleep_until = sleep2
+runner_mod.datetime = FakeDT2
+try:
+    dev = FlakyDevice(fails=0)
+    got = r._wait_for_next(dev, TASKS)
+finally:
+    runner_mod.datetime = orig_dt
+check("沒有可以補的就不提早試連", woke == [None] and got is chores,
+      f"{woke} {got and got.name}")
+
+print("啟動時連不上")
+
+r = Runner(Config(path=Path("x")), [dungeon, daily, raid])
+runner_mod.Device = lambda cfg: FlakyDevice(fails=99)
+runner_mod.Script.load = staticmethod(lambda name, options: type("S", (), {"name": name})())
+r._missed_today = lambda now=None: [raid, daily]
+r.describe_setup = lambda: None
+r._connect_with_retry = lambda dev, task: False
+calls = []
+r._take_next = take
+try:
+    r.run()
+except StopAfterFirst:
+    pass
+finally:
+    runner_mod.Device = orig_device
+    runner_mod.Script.load = orig_load
+check("不結束排程，佇列清空等試連", calls == [""], str(calls))
+check("佇列記成跳過（含清單第一個）",
+      names(t for _, t in r._skipped) == ["raid", "daily", "dungeon"],
+      str(names(t for _, t in r._skipped)))
 
 print("全部通過" if ok else "有失敗")
 sys.exit(0 if ok else 1)

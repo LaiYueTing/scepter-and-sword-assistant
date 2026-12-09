@@ -5,8 +5,10 @@
 
 from __future__ import annotations
 
+import logging
 import threading
-from datetime import datetime
+from contextlib import contextmanager
+from datetime import datetime, timedelta
 from typing import Callable
 
 from . import logger
@@ -22,6 +24,8 @@ RETRY_DELAY = 30
 # 到點重新連線失敗時重試幾次、隔幾秒。全部試完約 4 分鐘。
 CONNECT_RETRIES = 3
 CONNECT_RETRY_DELAY = 30
+# 有連線失敗跳過的格子時，兩個排定時刻之間每隔幾秒試連一次，連上就先補跑。
+RECONNECT_PROBE = 600
 
 
 def next_scheduled(
@@ -34,6 +38,18 @@ def next_scheduled(
         if when and (best is None or when < best[0]):
             best = (when, task)
     return best
+
+
+@contextmanager
+def _quiet(name: str):
+    """暫時只讓指定模組寫錯誤以上的紀錄。"""
+    lg = logging.getLogger(name)
+    old = lg.level
+    lg.setLevel(logging.ERROR)
+    try:
+        yield
+    finally:
+        lg.setLevel(old)
 
 
 def _pretty_wait(seconds: float) -> str:
@@ -83,6 +99,8 @@ class Runner:
         self.wait_first = wait_first
         # 連線失敗而跳過的格子 (排定時刻, 腳本)，下次連上時補跑，見 _recover_skipped
         self._skipped: list[tuple[datetime, TaskConfig]] = []
+        # 上一次寫進紀錄的「下一輪排在」，見 _sleep_until
+        self._announced: tuple[datetime, str] | None = None
 
     # ---------- 對外 ----------
 
@@ -126,10 +144,6 @@ class Runner:
         self.describe_setup()
 
         dev = Device(self.cfg)
-        if not self.wait_first:
-            # ⚠ 待命啟動不在這裡連線：模擬器可能還沒開，到點時 _wait_for_next 才連。
-            self._status("連線中")
-            dev.connect()
 
         # 每個腳本一個引擎，保留規則狀態（觸發次數、sustain 計時），不可每輪重建。
         engines: dict[str, Engine] = {}
@@ -146,6 +160,19 @@ class Runner:
                          "、".join(self._title(t) for t in queue))
         if not self.wait_first and self.tasks[0] not in queue:
             queue.append(self.tasks[0])
+
+        # ⚠ 待命啟動不在這裡連線：模擬器可能還沒開，到點時 _wait_for_next 才連。
+        # ⚠ 只跑一輪是人在旁邊按的，連不上就當場報錯。
+        if self.one_shot:
+            self._status("連線中")
+            dev.connect()
+        elif not self.wait_first and not self._connect_with_retry(dev, None):
+            # 連不上不結束排程：佇列記成跳過，之後定期試連，連上就補跑。
+            now = datetime.now()
+            for task in queue:
+                self._skip(now, task)
+                self._task(task.name, "error", "連線失敗")
+            queue.clear()
         current: TaskConfig | None = None
         # 每個腳本連續失敗了幾次（成功跑完一輪就歸零），見 _retry_after_failure
         failures: dict[str, int] = {}
@@ -307,10 +334,8 @@ class Runner:
         now = now or datetime.now()
         clock = (now.hour, now.minute)
         found: list[TaskConfig] = []
-        for when, task in self._skipped:
-            if when.date() != now.date():
-                continue
-            if task is current or task in queue or task in found:
+        for task in self._recoverable(now, later_ok=True):
+            if task is current or task in queue:
                 continue
             later = [t for t in task.times_on(now.date()) if t > clock]
             if later:
@@ -323,6 +348,24 @@ class Runner:
             log.info("連線恢復，接著補跑連線失敗時跳過的腳本：%s",
                      "、".join(self._title(t) for t in found))
             queue[:0] = found
+
+    def _recoverable(
+        self, now: datetime | None = None, later_ok: bool = False
+    ) -> list[TaskConfig]:
+        """連線失敗跳過、今天可以補跑的腳本，最近跳過的排前面，不重複。
+
+        `later_ok` 為真時連「今天還有下一格」的也列出來（給呼叫端自己寫紀錄）。
+        """
+        now = now or datetime.now()
+        clock = (now.hour, now.minute)
+        found: list[TaskConfig] = []
+        for when, task in sorted(self._skipped, key=lambda p: p[0], reverse=True):
+            if when.date() != now.date() or task in found:
+                continue
+            if not later_ok and any(t > clock for t in task.times_on(now.date())):
+                continue
+            found.append(task)
+        return found
 
     def _missed_today(self, now: datetime | None = None) -> list[TaskConfig]:
         """今天已過排定時刻、而且今天不會再輪到的腳本，最近錯過的排前面。
@@ -409,26 +452,60 @@ class Runner:
             if nxt is None:
                 return None
             when, task = nxt
-            if not self._sleep_until(when, task):
+            # 有連線失敗跳過的格子時，提早醒來試連，連上就先補跑。
+            probe = None
+            if self._recoverable():
+                probe = datetime.now() + timedelta(seconds=RECONNECT_PROBE)
+                if probe >= when:
+                    probe = None
+            if not self._sleep_until(when, task, probe):
                 return None
             if self._injected:
                 task = self._injected.pop(0)       # 被叫醒：先跑加入的那個
+            elif probe is not None and datetime.now() < when:
+                early = self._probe(dev)
+                if early is not None:
+                    return early
+                continue
             if self._connect_with_retry(dev, task):
                 return task
             self._skip(when, task)
             self._task(task.name, "error", "連線失敗")
         return None
 
-    def _connect_with_retry(self, dev: Device, task: TaskConfig) -> bool:
-        """到點時重新連線，連不上就隔 CONNECT_RETRY_DELAY 秒再試，全部失敗才放掉這一格。"""
+    def _probe(self, dev: Device) -> TaskConfig | None:
+        """兩個排定時刻之間試連一次。連上就回傳要先補跑的腳本，其餘由 _recover_skipped 接上。
+
+        ⚠ 只試一次、不寫連線模組的警告：連不上時每 10 分鐘一次，寫出來會洗掉紀錄。
+        """
+        self._status("試著重新連線")
+        try:
+            with _quiet("adb"):
+                dev.connect()
+        except AdbError:
+            return None
+        early = self._recoverable()
+        if early:
+            log.info("連線恢復了，先補跑連線失敗時跳過的腳本")
+        return early[0] if early else None
+
+    def _connect_with_retry(self, dev: Device, task: TaskConfig | None) -> bool:
+        """連線，連不上就隔 CONNECT_RETRY_DELAY 秒再試，全部失敗才放掉這一格。
+
+        `task` 是 None 代表啟動時的連線。
+        """
         for attempt in range(1, CONNECT_RETRIES + 2):
-            self._status("重新連線")
+            self._status("連線中" if task is None else "重新連線")
             try:
                 dev.connect()
                 return True
             except AdbError as e:
                 if attempt > CONNECT_RETRIES:
-                    log.error("連線失敗，「%s」這一輪跳過：%s", self._title(task), e)
+                    if task is None:
+                        log.error("啟動時連不上模擬器，每 %d 分鐘再試一次：%s",
+                                  RECONNECT_PROBE // 60, e)
+                    else:
+                        log.error("連線失敗，「%s」這一輪跳過：%s", self._title(task), e)
                     return False
                 log.warning("連線失敗，%d 秒後重試（第 %d 次，最多 %d 次）：%s",
                             CONNECT_RETRY_DELAY, attempt, CONNECT_RETRIES,
@@ -476,12 +553,19 @@ class Runner:
             except Exception:
                 pass
 
-    def _sleep_until(self, when: datetime, task: TaskConfig) -> bool:
-        """睡到排定時刻，回傳是否睡完（False 代表被要求停止）。每秒醒一次更新倒數。"""
-        log.info("下一輪「%s」排在 %s（%s後）%s", self._title(task),
-                 when.strftime("%m/%d %H:%M"),
-                 _pretty_wait((when - datetime.now()).total_seconds()),
-                 "，按 Ctrl + C 可結束" if self.interactive else "")
+    def _sleep_until(
+        self, when: datetime, task: TaskConfig, wake: datetime | None = None
+    ) -> bool:
+        """睡到排定時刻（或更早的 `wake`），回傳是否睡完（False 代表被要求停止）。每秒醒一次更新倒數。
+
+        ⚠ 「下一輪排在」只在排定時刻換了才寫：試連每 10 分鐘醒一次，同一行寫幾十次會洗掉紀錄。
+        """
+        if self._announced != (when, task.name):
+            self._announced = (when, task.name)
+            log.info("下一輪「%s」排在 %s（%s後）%s", self._title(task),
+                     when.strftime("%m/%d %H:%M"),
+                     _pretty_wait((when - datetime.now()).total_seconds()),
+                     "，按 Ctrl + C 可結束" if self.interactive else "")
         self.waiting = True
         shown = ""
         try:
@@ -489,8 +573,11 @@ class Runner:
                 remain = (when - datetime.now()).total_seconds()
                 if remain <= 0 or self._injected:
                     return True
+                if wake is not None and datetime.now() >= wake:
+                    return True
                 # 文字有變才更新，避免重畫介面。
-                text = (f"等候下一輪「{self._title(task)}」　"
+                text = (("連不上模擬器，定期重試中　" if wake is not None else "")
+                        + f"等候下一輪「{self._title(task)}」　"
                         f"{when.strftime('%m/%d %H:%M')} 開始，"
                         f"還有 {_pretty_wait(remain)}")
                 if text != shown:

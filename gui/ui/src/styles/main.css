@@ -134,6 +134,10 @@ textarea,
 .n-radio:focus:not(:focus-visible) .n-radio__dot {
   box-shadow: none !important;
 }
+/* 沒用過鍵盤時不畫原生焦點框，main.js 在按鍵時設 data-kbd。 */
+html:not([data-kbd]) :focus-visible {
+  outline: none;
+}
 /*
  * ⚠ 按鈕的焦點框是 `.n-button__state-border` 的 border，核取方塊是 box-shadow。
  * ⚠ 要排除 `:hover` 與 `:active`：同一個元素也負責這兩個狀態的邊框。

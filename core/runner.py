@@ -448,7 +448,7 @@ class Runner:
         """
         while not self.stop_event.is_set():
             # 每次都重新算：腳本可能跑了好幾個小時，也可能剛剛連線失敗
-            nxt = next_scheduled(scheduled)
+            nxt = next_scheduled(scheduled, datetime.now())
             if nxt is None:
                 return None
             when, task = nxt

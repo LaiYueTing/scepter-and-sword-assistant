@@ -135,15 +135,17 @@ class Runner:
         engines: dict[str, Engine] = {}
         scheduled = [t for t in self.tasks if t.times or t.weekly]
 
-        # 待辦佇列：清單第一個，加上今天已過而不會再輪到的（_missed_today）。由 _take_next() 決定跑誰。
-        queue: list[TaskConfig] = [] if self.wait_first else [self.tasks[0]]
+        # 待辦佇列：今天已過而不會再輪到的（_missed_today，最近錯過的在前），再接清單第一個。
+        # 由 _take_next() 決定跑誰。
+        queue: list[TaskConfig] = []
         if self.cfg.runtime.catch_up:
-            queue += [t for t in self._missed_today() if t not in queue]
-            missed = queue if self.wait_first else queue[1:]
-            if missed:
+            queue = self._missed_today()
+            if queue:
                 log.info("%s今天已過排定時刻的腳本：%s",
                          "等下一個排定時刻跑完之後補跑" if self.wait_first else "補跑",
-                         "、".join(self._title(t) for t in missed))
+                         "、".join(self._title(t) for t in queue))
+        if not self.wait_first and self.tasks[0] not in queue:
+            queue.append(self.tasks[0])
         current: TaskConfig | None = None
         # 每個腳本連續失敗了幾次（成功跑完一輪就歸零），見 _retry_after_failure
         failures: dict[str, int] = {}
@@ -323,9 +325,10 @@ class Runner:
             queue[:0] = found
 
     def _missed_today(self, now: datetime | None = None) -> list[TaskConfig]:
-        """今天已過排定時刻、而且今天不會再輪到的腳本，依時刻排序。
+        """今天已過排定時刻、而且今天不會再輪到的腳本，最近錯過的排前面。
 
         不記錄今天跑過沒：腳本會進遊戲自己確認。
+        ⚠ 最近錯過的先跑：21:05 開程式時，21:00 的討伐要趁人多先進，早上的晚幾分鐘沒差。
 
         ⚠ 今天還有下一格的不補跑，否則會把那一格的有限次數提前用掉。
         ⚠ `TaskConfig.catch_up = false` 的腳本不補跑。
@@ -347,7 +350,8 @@ class Runner:
                          self._title(task), *min(later))
                 continue
             found.append((max(passed), task))
-        return [task for _, task in sorted(found, key=lambda pair: pair[0])]
+        return [task for _, task in
+                sorted(found, key=lambda pair: pair[0], reverse=True)]
 
     def _due_soon(
         self, scheduled: list[TaskConfig], now: datetime | None = None
@@ -514,8 +518,9 @@ class Runner:
         if self.one_shot:
             log.info("執行方式：只跑「%s」一輪，不進入排程", self._title(tasks[0]))
         else:
-            log.info("執行方式：依排程輪流執行，啟動時先跑「%s」",
-                     self._title(tasks[0]))
+            log.info("執行方式：依排程輪流執行，%s",
+                     "待命，等下一個排定時刻才開始" if self.wait_first else
+                     f"啟動時先補跑今天錯過的（最近錯過的先跑），沒有就先跑「{self._title(tasks[0])}」")
             # ⚠ 子項目用「・」起頭：紀錄面板是比例字型，全形空格對不齊。
             for task in tasks:
                 log.info("・%s ── %s，%s", self._title(task), task.describe(),

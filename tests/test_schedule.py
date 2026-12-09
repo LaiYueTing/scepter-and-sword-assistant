@@ -102,7 +102,7 @@ print("\n啟動時的補跑（_missed_today）")
 
 # 今天還輪得到的不補跑：20:32 時 12:30 已過，但 21:00 還在。
 check("今天還有下一格的不補跑",
-      names(r._missed_today(at("2026-08-17 20:32:00"))), ["dungeon", "arena", "daily"])
+      names(r._missed_today(at("2026-08-17 20:32:00"))), ["daily", "dungeon", "arena"])
 
 # catch_up: false 的腳本不補跑（討伐不用這個旗標）。
 check("catch_up: false 的腳本永遠不補跑",
@@ -113,7 +113,7 @@ check("catch_up: false 的腳本永遠不補跑",
 
 check("最後一格也過了才補跑",
       names(r._missed_today(at("2026-08-17 21:30:00"))),
-      ["dungeon", "arena", "daily", "raid"])
+      ["raid", "daily", "dungeon", "arena"])
 
 # 21:00 那格沒跑到，21:33 才開程式：要補。
 check("晚上那格遲到三分鐘，討伐仍然補跑",

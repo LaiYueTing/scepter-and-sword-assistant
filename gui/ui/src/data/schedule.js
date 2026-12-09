@@ -22,7 +22,29 @@ export function formatWeekly(items) {
 export function splitWeekly(items) {
   const days = new Set(items.map((item) => item.split(' ')[0]))
   if (days.size !== 1) return { day: '', text: formatWeekly(items) }
-  return { day: [...days][0], text: items.map((item) => item.split(' ')[1]).join(' ') }
+  return { day: [...days][0], text: joinClocks(items.map((item) => item.split(' ')[1])) }
+}
+
+/** 時間欄的時刻之間用的分隔：10:00, 14:00, 21:30。 */
+export function joinClocks(clocks) {
+  return clocks.join(', ')
+}
+
+/** 倒數只留最大的單位：3 天後、5 小時後、12 分後。 */
+export function countdownShort(mins) {
+  if (mins >= 1440) return `${Math.floor(mins / 1440)} 天後`
+  if (mins >= 60) return `${Math.floor(mins / 60)} 小時後`
+  return `${mins} 分後`
+}
+
+/** 倒數的完整版（tooltip）：3 天 21 小時 05 分後。 */
+export function countdownFull(mins) {
+  const d = Math.floor(mins / 1440)
+  const h = Math.floor((mins % 1440) / 60)
+  const m = mins % 60
+  if (d) return `${d} 天 ${h} 小時 ${m} 分後`
+  if (h) return `${h} 小時 ${m} 分後`
+  return `${m} 分後`
 }
 
 /**

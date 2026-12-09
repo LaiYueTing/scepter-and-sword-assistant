@@ -2,7 +2,13 @@
 import { computed } from 'vue'
 import { NCheckbox, NInput, NInputNumber, NTooltip } from 'naive-ui'
 import { Clock, Repeat } from 'lucide-vue-next'
-import { parseTimes, splitWeekly } from '../data/schedule'
+import {
+  countdownFull,
+  countdownShort,
+  joinClocks,
+  parseTimes,
+  splitWeekly,
+} from '../data/schedule'
 import { useHostStore } from '../stores/host'
 
 const props = defineProps({ task: { type: Object, required: true } })
@@ -38,8 +44,7 @@ const nextText = computed(() => {
   const day = dayWord(when, now)
   const clock = `${pad(when.getHours())}:${pad(when.getMinutes())}`
   const mins = Math.max(0, Math.round((when - now) / 60000))
-  const left = mins >= 60 ? `${Math.floor(mins / 60)} 小時後` : `${mins} 分後`
-  return `${day} ${clock} · ${left}`
+  return `${day} ${clock} · ${countdownShort(mins)}`
 })
 
 const nextFull = computed(() => {
@@ -47,11 +52,9 @@ const nextFull = computed(() => {
   if (!raw) return '這份腳本沒有排定時刻'
   const when = new Date(raw)
   const mins = Math.max(0, Math.round((when - new Date()) / 60000))
-  const h = Math.floor(mins / 60)
   return (
     `下一輪 ${when.getMonth() + 1}/${when.getDate()} ` +
-    `${pad(when.getHours())}:${pad(when.getMinutes())}，` +
-    (h ? `${h} 小時 ${mins % 60} 分後` : `${mins} 分後`)
+    `${pad(when.getHours())}:${pad(when.getMinutes())}，${countdownFull(mins)}`
   )
 })
 
@@ -60,7 +63,7 @@ const timeKey = computed(() => (props.task.mode === 'weekly' ? 'weekly_at' : 'da
 const timeParts = computed(() =>
   props.task.mode === 'weekly'
     ? splitWeekly(props.task.weekly_at)
-    : { day: '', text: props.task.daily_at.join(' ') }
+    : { day: '', text: joinClocks(props.task.daily_at) }
 )
 
 function pad(n) {

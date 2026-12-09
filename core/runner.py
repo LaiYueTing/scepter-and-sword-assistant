@@ -59,6 +59,7 @@ class Runner:
         status_hook: Callable[[str], None] | None = None,
         interactive: bool = False,
         task_hook: Callable[[str, str, str], None] | None = None,
+        wait_first: bool = False,
     ):
         self.cfg = cfg
         self.tasks = tasks
@@ -78,6 +79,10 @@ class Runner:
         self.waiting = False
         # 正在跑的那一輪（腳本名, 引擎），給 abort() 用
         self._running: tuple[str, Engine] | None = None
+        # 待命啟動：不先跑，等到下一個排定時刻；今天錯過的接在那一格之後補跑。
+        self.wait_first = wait_first
+        # 連線失敗而跳過的格子 (排定時刻, 腳本)，下次連上時補跑，見 _recover_skipped
+        self._skipped: list[tuple[datetime, TaskConfig]] = []
 
     # ---------- 對外 ----------
 
@@ -121,20 +126,24 @@ class Runner:
         self.describe_setup()
 
         dev = Device(self.cfg)
-        self._status("連線中")
-        dev.connect()
+        if not self.wait_first:
+            # ⚠ 待命啟動不在這裡連線：模擬器可能還沒開，到點時 _wait_for_next 才連。
+            self._status("連線中")
+            dev.connect()
 
         # 每個腳本一個引擎，保留規則狀態（觸發次數、sustain 計時），不可每輪重建。
         engines: dict[str, Engine] = {}
         scheduled = [t for t in self.tasks if t.times or t.weekly]
 
         # 待辦佇列：清單第一個，加上今天已過而不會再輪到的（_missed_today）。由 _take_next() 決定跑誰。
-        queue: list[TaskConfig] = [self.tasks[0]]
+        queue: list[TaskConfig] = [] if self.wait_first else [self.tasks[0]]
         if self.cfg.runtime.catch_up:
-            queue += [t for t in self._missed_today() if t is not queue[0]]
-            if len(queue) > 1:
-                log.info("補跑今天已過排定時刻的腳本：%s",
-                         "、".join(self._title(t) for t in queue[1:]))
+            queue += [t for t in self._missed_today() if t not in queue]
+            missed = queue if self.wait_first else queue[1:]
+            if missed:
+                log.info("%s今天已過排定時刻的腳本：%s",
+                         "等下一個排定時刻跑完之後補跑" if self.wait_first else "補跑",
+                         "、".join(self._title(t) for t in missed))
         current: TaskConfig | None = None
         # 每個腳本連續失敗了幾次（成功跑完一輪就歸零），見 _retry_after_failure
         failures: dict[str, int] = {}
@@ -144,6 +153,7 @@ class Runner:
                     current = self._take_next(dev, queue, scheduled)
                     if current is None:
                         break
+                    self._recover_skipped(queue, current)
                 script = scripts.get(current.name)
                 if script is None:
                     # 不在啟動清單裡的腳本，輪到才讀
@@ -270,8 +280,47 @@ class Runner:
         except AdbError as e:
             log.error("重新連線失敗，「%s」這一格放棄：%s", self._title(task), e)
             failures.pop(task.name, None)
+            self._skip(datetime.now(), task)
             return False
         return True
+
+    def _skip(self, when: datetime, task: TaskConfig) -> None:
+        """記下因為連線失敗而跳過的格子。⚠ 補跑關掉、腳本退出補跑、手動加入的（虛空裂縫）不記。"""
+        if (self.cfg.runtime.catch_up and task.catch_up and not self.one_shot
+                and task in self.tasks):
+            self._skipped.append((when, task))
+
+    def _recover_skipped(
+        self, queue: list[TaskConfig], current: TaskConfig,
+        now: datetime | None = None,
+    ) -> None:
+        """連線恢復之後，把今天因為連線失敗而跳過的格子接在這一輪後面補跑。
+
+        規則和開機補跑（_missed_today）相同。
+        ⚠ 只補今天的：跨過午夜，昨天的次數已經重置了。
+        ⚠ 今天還有下一格的不補跑，否則會把那一格的有限次數提前用掉。
+        """
+        if not self._skipped:
+            return
+        now = now or datetime.now()
+        clock = (now.hour, now.minute)
+        found: list[TaskConfig] = []
+        for when, task in self._skipped:
+            if when.date() != now.date():
+                continue
+            if task is current or task in queue or task in found:
+                continue
+            later = [t for t in task.times_on(now.date()) if t > clock]
+            if later:
+                log.info("「%s」今天還有 %02d:%02d 那一輪，連線失敗跳過的那一格不補跑",
+                         self._title(task), *min(later))
+                continue
+            found.append(task)
+        self._skipped.clear()
+        if found:
+            log.info("連線恢復，接著補跑連線失敗時跳過的腳本：%s",
+                     "、".join(self._title(t) for t in found))
+            queue[:0] = found
 
     def _missed_today(self, now: datetime | None = None) -> list[TaskConfig]:
         """今天已過排定時刻、而且今天不會再輪到的腳本，依時刻排序。
@@ -326,6 +375,12 @@ class Runner:
         """
         if self._injected:
             return self._injected.pop(0)
+        if self.wait_first:
+            # 待命啟動：第一輪一律等排定時刻，之後照常。
+            self.wait_first = False
+            task = self._wait_for_next(dev, scheduled)
+            if task is not None or self.stop_event.is_set():
+                return task
         if not self.one_shot and queue and self._due_soon(scheduled) is not None:
             log.info("排定時刻近了，先讓它跑完再補跑（還有 %d 個待補：%s）",
                      len(queue), "、".join(self._title(t) for t in queue))
@@ -356,6 +411,7 @@ class Runner:
                 task = self._injected.pop(0)       # 被叫醒：先跑加入的那個
             if self._connect_with_retry(dev, task):
                 return task
+            self._skip(when, task)
             self._task(task.name, "error", "連線失敗")
         return None
 

@@ -32,6 +32,7 @@ async function choose(now) {
 <template>
   <NModal
     :show="show"
+    :auto-focus="false"
     preset="card"
     style="width: 460px"
     title="偵測到新版本"

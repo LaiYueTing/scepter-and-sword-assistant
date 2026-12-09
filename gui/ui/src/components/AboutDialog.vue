@@ -36,6 +36,7 @@ async function check() {
 <template>
   <NModal
     :show="show"
+    :auto-focus="false"
     preset="card"
     title="關於"
     style="width: 560px"

@@ -32,6 +32,7 @@ async function choose(action) {
 <template>
   <NModal
     :show="show"
+    :auto-focus="false"
     preset="card"
     class="close-dialog"
     style="width: 460px"

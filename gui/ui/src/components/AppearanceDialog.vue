@@ -28,6 +28,7 @@ const current = computed(() => BG_THEMES.find((t) => t.id === ui.bgTheme) || BG_
 <template>
   <NModal
     :show="show"
+    :auto-focus="false"
     preset="card"
     title="介面設定"
     style="width: 640px"

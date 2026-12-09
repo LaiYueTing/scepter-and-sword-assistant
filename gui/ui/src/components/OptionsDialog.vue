@@ -87,6 +87,7 @@ function close() {
   -->
   <NModal
     :show="show"
+    :auto-focus="false"
     :mask-closable="!dirty"
     preset="card"
     class="opt-dialog"

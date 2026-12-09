@@ -29,6 +29,7 @@ async function choose(now) {
 <template>
   <NModal
     :show="show"
+    :auto-focus="false"
     preset="card"
     style="width: 460px"
     title="更新完成"

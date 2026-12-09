@@ -94,6 +94,7 @@ function onScroll(e) {
 <template>
   <NModal
     :show="show"
+    :auto-focus="false"
     preset="card"
     class="cfg-dialog"
     style="width: 860px; max-width: 94vw"

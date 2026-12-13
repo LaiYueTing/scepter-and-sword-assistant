@@ -363,13 +363,17 @@ rules:
     when_flag: ["!碎晶已滿"]
     cooldown: 4
     do:
-      - reset_fires: [找小怪 → 鏡頭往右, 找小怪 → 鏡頭往下, 找小怪 → 鏡頭往左,
-                      找小怪 → 鏡頭再往左, 找小怪 → 鏡頭往上, 找小怪 → 鏡頭再往上,
-                      找小怪 → 鏡頭往右回頭, 找小怪 → 鏡頭再往右]
+      - reset_fires: [找小怪 → 第 1 步往右, 找小怪 → 第 2 步往下, 找小怪 → 第 3 步往左, 找小怪 → 第 4 步往左,
+                      找小怪 → 第 5 步往上, 找小怪 → 第 6 步往上, 找小怪 → 第 7 步往右, 找小怪 → 第 8 步往右,
+                      找小怪 → 第 9 步往右, 找小怪 → 第 10 步往下, 找小怪 → 第 11 步往下, 找小怪 → 第 12 步往下,
+                      找小怪 → 第 13 步往左, 找小怪 → 第 14 步往左, 找小怪 → 第 15 步往左, 找小怪 → 第 16 步往左,
+                      找小怪 → 第 17 步往上, 找小怪 → 第 18 步往上, 找小怪 → 第 19 步往上, 找小怪 → 第 20 步往上,
+                      找小怪 → 第 21 步往右, 找小怪 → 第 22 步往右, 找小怪 → 第 23 步往右, 找小怪 → 第 24 步往右]
       - tap_match: []
       - wait: 2
 
-  - name: 找小怪 → 鏡頭往右
+  - name: 找小怪 → 第 1 步往右
+    # 鏡頭從起點往外繞方形螺旋，24 步涵蓋周圍 5x5 個畫面（橫向一步約 0.7 個畫面寬）。
     # sustain 8：剛打贏時小怪的重生動畫約 2 秒，等它現形再決定要不要移動鏡頭。
     # ⚠ absent 的門檻 0.72 高於點小怪那條：介於中間的相位由點小怪那條先接手。
     require: *on_map
@@ -382,7 +386,7 @@ rules:
       - swipe: [610, 600, 110, 600, 600]
       - wait: 2
 
-  - name: 找小怪 → 鏡頭往下
+  - name: 找小怪 → 第 2 步往下
     require: *on_map
     absent: *mobs
     threshold: 0.72
@@ -393,7 +397,7 @@ rules:
       - swipe: [360, 800, 360, 300, 600]
       - wait: 2
 
-  - name: 找小怪 → 鏡頭往左
+  - name: 找小怪 → 第 3 步往左
     require: *on_map
     absent: *mobs
     threshold: 0.72
@@ -404,7 +408,7 @@ rules:
       - swipe: [110, 600, 610, 600, 600]
       - wait: 2
 
-  - name: 找小怪 → 鏡頭再往左
+  - name: 找小怪 → 第 4 步往左
     require: *on_map
     absent: *mobs
     threshold: 0.72
@@ -415,7 +419,7 @@ rules:
       - swipe: [110, 600, 610, 600, 600]
       - wait: 2
 
-  - name: 找小怪 → 鏡頭往上
+  - name: 找小怪 → 第 5 步往上
     require: *on_map
     absent: *mobs
     threshold: 0.72
@@ -426,7 +430,7 @@ rules:
       - swipe: [360, 300, 360, 800, 600]
       - wait: 2
 
-  - name: 找小怪 → 鏡頭再往上
+  - name: 找小怪 → 第 6 步往上
     require: *on_map
     absent: *mobs
     threshold: 0.72
@@ -437,7 +441,7 @@ rules:
       - swipe: [360, 300, 360, 800, 600]
       - wait: 2
 
-  - name: 找小怪 → 鏡頭往右回頭
+  - name: 找小怪 → 第 7 步往右
     require: *on_map
     absent: *mobs
     threshold: 0.72
@@ -448,7 +452,183 @@ rules:
       - swipe: [610, 600, 110, 600, 600]
       - wait: 2
 
-  - name: 找小怪 → 鏡頭再往右
+  - name: 找小怪 → 第 8 步往右
+    require: *on_map
+    absent: *mobs
+    threshold: 0.72
+    when_flag: ["!碎晶已滿"]
+    sustain: 8
+    max_fires: 1
+    do:
+      - swipe: [610, 600, 110, 600, 600]
+      - wait: 2
+
+  - name: 找小怪 → 第 9 步往右
+    require: *on_map
+    absent: *mobs
+    threshold: 0.72
+    when_flag: ["!碎晶已滿"]
+    sustain: 8
+    max_fires: 1
+    do:
+      - swipe: [610, 600, 110, 600, 600]
+      - wait: 2
+
+  - name: 找小怪 → 第 10 步往下
+    require: *on_map
+    absent: *mobs
+    threshold: 0.72
+    when_flag: ["!碎晶已滿"]
+    sustain: 8
+    max_fires: 1
+    do:
+      - swipe: [360, 800, 360, 300, 600]
+      - wait: 2
+
+  - name: 找小怪 → 第 11 步往下
+    require: *on_map
+    absent: *mobs
+    threshold: 0.72
+    when_flag: ["!碎晶已滿"]
+    sustain: 8
+    max_fires: 1
+    do:
+      - swipe: [360, 800, 360, 300, 600]
+      - wait: 2
+
+  - name: 找小怪 → 第 12 步往下
+    require: *on_map
+    absent: *mobs
+    threshold: 0.72
+    when_flag: ["!碎晶已滿"]
+    sustain: 8
+    max_fires: 1
+    do:
+      - swipe: [360, 800, 360, 300, 600]
+      - wait: 2
+
+  - name: 找小怪 → 第 13 步往左
+    require: *on_map
+    absent: *mobs
+    threshold: 0.72
+    when_flag: ["!碎晶已滿"]
+    sustain: 8
+    max_fires: 1
+    do:
+      - swipe: [110, 600, 610, 600, 600]
+      - wait: 2
+
+  - name: 找小怪 → 第 14 步往左
+    require: *on_map
+    absent: *mobs
+    threshold: 0.72
+    when_flag: ["!碎晶已滿"]
+    sustain: 8
+    max_fires: 1
+    do:
+      - swipe: [110, 600, 610, 600, 600]
+      - wait: 2
+
+  - name: 找小怪 → 第 15 步往左
+    require: *on_map
+    absent: *mobs
+    threshold: 0.72
+    when_flag: ["!碎晶已滿"]
+    sustain: 8
+    max_fires: 1
+    do:
+      - swipe: [110, 600, 610, 600, 600]
+      - wait: 2
+
+  - name: 找小怪 → 第 16 步往左
+    require: *on_map
+    absent: *mobs
+    threshold: 0.72
+    when_flag: ["!碎晶已滿"]
+    sustain: 8
+    max_fires: 1
+    do:
+      - swipe: [110, 600, 610, 600, 600]
+      - wait: 2
+
+  - name: 找小怪 → 第 17 步往上
+    require: *on_map
+    absent: *mobs
+    threshold: 0.72
+    when_flag: ["!碎晶已滿"]
+    sustain: 8
+    max_fires: 1
+    do:
+      - swipe: [360, 300, 360, 800, 600]
+      - wait: 2
+
+  - name: 找小怪 → 第 18 步往上
+    require: *on_map
+    absent: *mobs
+    threshold: 0.72
+    when_flag: ["!碎晶已滿"]
+    sustain: 8
+    max_fires: 1
+    do:
+      - swipe: [360, 300, 360, 800, 600]
+      - wait: 2
+
+  - name: 找小怪 → 第 19 步往上
+    require: *on_map
+    absent: *mobs
+    threshold: 0.72
+    when_flag: ["!碎晶已滿"]
+    sustain: 8
+    max_fires: 1
+    do:
+      - swipe: [360, 300, 360, 800, 600]
+      - wait: 2
+
+  - name: 找小怪 → 第 20 步往上
+    require: *on_map
+    absent: *mobs
+    threshold: 0.72
+    when_flag: ["!碎晶已滿"]
+    sustain: 8
+    max_fires: 1
+    do:
+      - swipe: [360, 300, 360, 800, 600]
+      - wait: 2
+
+  - name: 找小怪 → 第 21 步往右
+    require: *on_map
+    absent: *mobs
+    threshold: 0.72
+    when_flag: ["!碎晶已滿"]
+    sustain: 8
+    max_fires: 1
+    do:
+      - swipe: [610, 600, 110, 600, 600]
+      - wait: 2
+
+  - name: 找小怪 → 第 22 步往右
+    require: *on_map
+    absent: *mobs
+    threshold: 0.72
+    when_flag: ["!碎晶已滿"]
+    sustain: 8
+    max_fires: 1
+    do:
+      - swipe: [610, 600, 110, 600, 600]
+      - wait: 2
+
+  - name: 找小怪 → 第 23 步往右
+    require: *on_map
+    absent: *mobs
+    threshold: 0.72
+    when_flag: ["!碎晶已滿"]
+    sustain: 8
+    max_fires: 1
+    do:
+      - swipe: [610, 600, 110, 600, 600]
+      - wait: 2
+
+  - name: 找小怪 → 第 24 步往右
     require: *on_map
     absent: *mobs
     threshold: 0.72
@@ -469,9 +649,12 @@ rules:
     do:
       - log: 附近沒有小怪，從活動頁回到起點再找
       - screenshot:
-      - reset_fires: [找小怪 → 鏡頭往右, 找小怪 → 鏡頭往下, 找小怪 → 鏡頭往左,
-                      找小怪 → 鏡頭再往左, 找小怪 → 鏡頭往上, 找小怪 → 鏡頭再往上,
-                      找小怪 → 鏡頭往右回頭, 找小怪 → 鏡頭再往右]
+      - reset_fires: [找小怪 → 第 1 步往右, 找小怪 → 第 2 步往下, 找小怪 → 第 3 步往左, 找小怪 → 第 4 步往左,
+                      找小怪 → 第 5 步往上, 找小怪 → 第 6 步往上, 找小怪 → 第 7 步往右, 找小怪 → 第 8 步往右,
+                      找小怪 → 第 9 步往右, 找小怪 → 第 10 步往下, 找小怪 → 第 11 步往下, 找小怪 → 第 12 步往下,
+                      找小怪 → 第 13 步往左, 找小怪 → 第 14 步往左, 找小怪 → 第 15 步往左, 找小怪 → 第 16 步往左,
+                      找小怪 → 第 17 步往上, 找小怪 → 第 18 步往上, 找小怪 → 第 19 步往上, 找小怪 → 第 20 步往上,
+                      找小怪 → 第 21 步往右, 找小怪 → 第 22 步往右, 找小怪 → 第 23 步往右, 找小怪 → 第 24 步往右]
       - tap_template: label_chaos_widget
       - wait: 3
 

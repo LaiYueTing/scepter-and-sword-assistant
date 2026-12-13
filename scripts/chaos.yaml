@@ -198,24 +198,26 @@ rules:
   # ==================== BOSS 房 ====================
 
   - name: BOSS 房 → 往上走到 BOSS 面前
-    # 有小工具、有返回鍵、沒有「探索10次」：不是世界地圖。走廊置中，點上方就往上走，
+    # 有小工具、有返回鍵、沒有表情鈕：不是世界地圖。走廊置中，點上方就往上走，
     # 走到 BOSS 面前跳單人模式確認框。
+    # ⚠ 不可以用「探索10次」判斷：鏡頭離開角色時，畫面邊緣會出現角色頭像蓋住它（0.59）。
     require: [label_chaos_widget, btn_back_arrow]
-    absent: [btn_explore_ten, label_round, btn_start_battle]
+    absent: [label_map_emoji, label_round, btn_start_battle]
     cooldown: 3
     do:
       - tap: [360, 250]
       - wait: 1
 
   # ==================== 世界地圖：碎晶已滿 → 找傳送門 ====================
-  # 「在世界地圖上」＝小工具與右下角「探索10次」都在。小工具只裁中央的圖示（1.000，其他
-  # 畫面 ≤0.52）。
+  # 「在世界地圖上」＝小工具與表情鈕（😐）都在。小工具只裁中央的圖示（1.000，其他
+  # 畫面 ≤0.52）；表情鈕在各期地圖與虛空裂縫地圖 ≥0.90，其他畫面（含 BOSS 房）≤0.64。
+  # ⚠ 不用「探索10次」：鏡頭離開角色時畫面邊緣的角色頭像會蓋住它。
   # ⚠ 小工具上方可能多出別的圖示把整排往下推，小工具與 100/100 都不可以寫進 search_regions。
 
   - name: 碎晶集滿 → 改找傳送門
     # 「100/100」只裁前半：滿 1.000，其他次數 ≤0.76。
     # ⚠ 要用旗標記住：打小怪那幾條的門檻是 0.72，寫進它們的 absent 會把 0/100 也當成滿。
-    require: [label_chaos_widget, btn_explore_ten, label_chaos_full]
+    require: [label_chaos_widget, label_map_emoji, label_chaos_full]
     when_flag: ["!碎晶已滿"]
     do:
       - set_flag: 碎晶已滿
@@ -223,7 +225,7 @@ rules:
   - name: 碎晶已滿，地圖上有傳送門 → 點傳送門
     # ⚠ blob 參數要和底下的 no_portal 完全一樣。
     # ⚠ 地圖上的規則門檻 0.75：小工具半透明，換地圖背景會掉到 0.85 上下。
-    require: &on_map [label_chaos_widget, btn_explore_ten]
+    require: &on_map [label_chaos_widget, label_map_emoji]
     threshold: 0.75
     when_flag: [碎晶已滿]
     blob:
@@ -663,7 +665,7 @@ rules:
   - name: 誤入次要頁面 → 點返回退出
     # ⚠ 世界地圖、BOSS 房與活動頁都有返回鍵，一定要列進 absent。
     require: [btn_back_arrow]
-    absent: [label_chaos_widget, btn_explore_ten, label_chaos_page, label_round,
+    absent: [label_chaos_widget, label_map_emoji, label_chaos_page, label_round,
              btn_start_battle, btn_chaos_enter, label_chaos_result]
     sustain: 4
     cooldown: 3

@@ -200,6 +200,7 @@ rules:
     # ⚠ 不可以用「探索10次」判斷：鏡頭離開角色時，畫面邊緣會出現角色頭像蓋住它（0.59）。
     require: [label_chaos_widget, btn_back_arrow]
     absent: [label_map_emoji, label_round, btn_start_battle]
+    when_flag: ["!已完成"]
     cooldown: 3
     do:
       - tap: [360, 250]
@@ -224,7 +225,7 @@ rules:
     # ⚠ 地圖上的規則門檻 0.75：小工具半透明，換地圖背景會掉到 0.85 上下。
     require: &on_map [label_chaos_widget, label_map_emoji]
     threshold: 0.75
-    when_flag: [碎晶已滿]
+    when_flag: [碎晶已滿, "!已完成"]
     blob:
       hue: [120, 132]
       sat: [60, 170]
@@ -242,7 +243,7 @@ rules:
   - name: 找傳送門 → 鏡頭往左
     require: *on_map
     threshold: 0.75
-    when_flag: [碎晶已滿]
+    when_flag: [碎晶已滿, "!已完成"]
     blob: &no_portal
       hue: [120, 132]
       sat: [60, 170]
@@ -259,7 +260,7 @@ rules:
   - name: 找傳送門 → 鏡頭往上
     require: *on_map
     threshold: 0.75
-    when_flag: [碎晶已滿]
+    when_flag: [碎晶已滿, "!已完成"]
     blob: *no_portal
     sustain: 8
     max_fires: 1
@@ -270,7 +271,7 @@ rules:
   - name: 找傳送門 → 鏡頭往右
     require: *on_map
     threshold: 0.75
-    when_flag: [碎晶已滿]
+    when_flag: [碎晶已滿, "!已完成"]
     blob: *no_portal
     sustain: 8
     max_fires: 1
@@ -281,7 +282,7 @@ rules:
   - name: 找傳送門 → 鏡頭再往右
     require: *on_map
     threshold: 0.75
-    when_flag: [碎晶已滿]
+    when_flag: [碎晶已滿, "!已完成"]
     blob: *no_portal
     sustain: 8
     max_fires: 1
@@ -292,7 +293,7 @@ rules:
   - name: 找傳送門 → 鏡頭往下
     require: *on_map
     threshold: 0.75
-    when_flag: [碎晶已滿]
+    when_flag: [碎晶已滿, "!已完成"]
     blob: *no_portal
     sustain: 8
     max_fires: 1
@@ -303,7 +304,7 @@ rules:
   - name: 找傳送門 → 鏡頭再往下
     require: *on_map
     threshold: 0.75
-    when_flag: [碎晶已滿]
+    when_flag: [碎晶已滿, "!已完成"]
     blob: *no_portal
     sustain: 8
     max_fires: 1
@@ -314,7 +315,7 @@ rules:
   - name: 找傳送門 → 鏡頭往左回頭
     require: *on_map
     threshold: 0.75
-    when_flag: [碎晶已滿]
+    when_flag: [碎晶已滿, "!已完成"]
     blob: *no_portal
     sustain: 8
     max_fires: 1
@@ -325,7 +326,7 @@ rules:
   - name: 找傳送門 → 鏡頭再往左
     require: *on_map
     threshold: 0.75
-    when_flag: [碎晶已滿]
+    when_flag: [碎晶已滿, "!已完成"]
     blob: *no_portal
     sustain: 8
     max_fires: 1
@@ -336,7 +337,7 @@ rules:
   - name: 繞了一圈沒有傳送門 → 從活動頁回到起點
     require: *on_map
     threshold: 0.75
-    when_flag: [碎晶已滿]
+    when_flag: [碎晶已滿, "!已完成"]
     blob: *no_portal
     sustain: 8
     cooldown: 20

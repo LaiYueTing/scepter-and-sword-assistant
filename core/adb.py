@@ -7,7 +7,9 @@ import shutil
 import re
 import struct
 import subprocess
+import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import cv2
@@ -17,6 +19,11 @@ from . import logger
 from .config import BUNDLE, ROOT, Config
 
 log = logger.get("adb")
+
+# 停止要求送出之後，沒有回應的指令最多再等幾秒。
+STOP_GRACE = 5
+# 等待 adb 指令時，每隔幾秒看一次停止要求。
+_POLL = 0.2
 
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
@@ -32,6 +39,10 @@ def app_label(package: str) -> str:
 
 class AdbError(RuntimeError):
     """ADB 指令執行失敗。"""
+
+
+class AdbCancelled(AdbError):
+    """使用者要求停止，指令沒有等到結果。不是連線失敗，不必重試也不必補跑。"""
 
 
 def _install_adb() -> Path | None:
@@ -93,6 +104,11 @@ def resolve_adb(path_hint: str) -> str:
 class Device:
     """代表一台已連線的模擬器。"""
 
+    # 設定之後，等待中的 adb 指令收到停止要求就提早結束，見 _run
+    stop_event: threading.Event | None = None
+    # 目前的指令可以立刻放棄（連線、找新位址），見 interruptible
+    _interruptible = False
+
     def __init__(self, cfg: Config):
         self.cfg = cfg
         self.adb = resolve_adb(cfg.adb.path)
@@ -106,15 +122,64 @@ class Device:
     # ---------- 底層指令 ----------
 
     def _run(self, args: list[str], timeout: int | None = None) -> subprocess.CompletedProcess:
+        """執行一個 adb 指令並等到結束，逾時拋 TimeoutExpired。
+
+        收到停止要求時：連線中的指令立刻放棄；其他指令再等 STOP_GRACE 秒，結束程序才做得完。
+        ⚠ 自己指定 `timeout` 的指令（連點）本來就要好幾秒，不提早放棄。
+        ⚠ 不可用 subprocess.run：等待期間打斷不了，而且逾時之後會無限期等管線關閉。
+        """
+        if self._stopping() and self._interruptible:
+            raise AdbCancelled("已要求停止")
         cmd = [self.adb, *args]
-        return subprocess.run(
+        limit = timeout or self.timeout
+        proc = subprocess.Popen(
             cmd,
-            capture_output=True,
-            timeout=timeout or self.timeout,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             # ⚠ 工作目錄指定為 adb 自己的資料夾，否則 daemon 會佔住暫存目錄。
             cwd=str(Path(self.adb).parent),
         )
+        deadline = time.monotonic() + limit
+        give_up = None
+        while True:
+            left = deadline - time.monotonic()
+            try:
+                out, err = proc.communicate(timeout=max(0.01, min(_POLL, left)))
+                return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+            except subprocess.TimeoutExpired:
+                pass
+            now = time.monotonic()
+            if now >= deadline:
+                self._kill(proc)
+                raise subprocess.TimeoutExpired(cmd, limit)
+            if not self._stopping():
+                continue
+            if give_up is None:
+                give_up = now + (0 if self._interruptible else STOP_GRACE)
+            if now >= give_up and (self._interruptible or timeout is None):
+                self._kill(proc)
+                raise AdbCancelled("停止時模擬器沒有回應")
+
+    def _stopping(self) -> bool:
+        return self.stop_event is not None and self.stop_event.is_set()
+
+    @staticmethod
+    def _kill(proc: subprocess.Popen) -> None:
+        """結束指令。⚠ 等待要有上限：daemon 可能還握著管線。"""
+        proc.kill()
+        try:
+            proc.communicate(timeout=1)
+        except subprocess.TimeoutExpired:
+            pass
+
+    @contextmanager
+    def interruptible(self):
+        """這段期間的指令收到停止要求就立刻放棄。⚠ 只給不會留下做到一半操作的指令用。"""
+        old, self._interruptible = self._interruptible, True
+        try:
+            yield
+        finally:
+            self._interruptible = old
 
     def _run_device(self, args: list[str], timeout: int | None = None) -> subprocess.CompletedProcess:
         """對裝置下指令。逾時轉成 AdbError，排程會當成連線中斷處理。"""
@@ -157,10 +222,14 @@ class Device:
             log.warning("adb server 啟動逾時，仍會試著連線")
 
     def connect(self) -> None:
-        """建立連線並驗證裝置規格。
+        """建立連線並驗證裝置規格。收到停止要求時立刻放棄（AdbCancelled）。
 
         ⚠ `serial: auto` 不會建立連線，所以有填 host/port 時一律先 `adb connect`。
         """
+        with self.interruptible():
+            self._connect()
+
+    def _connect(self) -> None:
         self._ensure_server()
         self._try_connect()
 
@@ -191,6 +260,8 @@ class Device:
             )
         try:
             self._verify_spec()
+        except AdbCancelled:
+            raise
         except AdbError as e:
             # ⚠ 連線閒置一整晚之後 adb 仍回報在線，第一個指令才收到「error: closed」，斷開重連。
             log.warning("裝置連線已失效，重新連線：%s", str(e).strip().splitlines()[-1])

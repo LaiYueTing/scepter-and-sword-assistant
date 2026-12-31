@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from typing import Callable
 
 from . import logger, vision
-from .adb import AdbError, Device
+from .adb import AdbCancelled, AdbError, Device
 from .config import VERSION, Config, TaskConfig, resource_files
 from .engine import Engine, Script
 
@@ -161,6 +161,7 @@ class Runner:
 
         vision.preload_templates()
         dev = Device(self.cfg)
+        dev.stop_event = self.stop_event
 
         # 每個腳本一個引擎，保留規則狀態（觸發次數、sustain 計時），不可每輪重建。
         engines: dict[str, Engine] = {}
@@ -182,8 +183,13 @@ class Runner:
         # ⚠ 只跑一輪是人在旁邊按的，連不上就當場報錯。
         if self.one_shot:
             self._status("連線中")
-            dev.connect()
-        elif not self.wait_first and not self._connect_with_retry(dev, None):
+            try:
+                dev.connect()
+            except AdbCancelled:
+                self._status("已停止")
+                return 0
+        elif (not self.wait_first and not self._connect_with_retry(dev, None)
+                and not self.stop_event.is_set()):
             # 連不上不結束排程：佇列記成跳過，之後定期試連，連上就補跑。
             now = datetime.now()
             for task in queue:
@@ -233,6 +239,9 @@ class Runner:
                 failed = ""
                 try:
                     engine.run(until=nxt[0] if nxt and not injected else None)
+                except AdbCancelled:
+                    log.warning("停止時模擬器沒有回應，略過結束程序")
+                    failed = "連線中斷"
                 except AdbError as e:
                     # ⚠ 一輪中途斷線不結束排程，重新連線後重試這一輪。
                     log.error("執行「%s」時中斷：%s", script.name, e)
@@ -329,6 +338,8 @@ class Runner:
         self._status("重新連線")
         try:
             dev.connect()
+        except AdbCancelled:
+            return False
         except AdbError as e:
             log.error("重新連線失敗，「%s」這一格放棄：%s", self._title(task), e)
             failures.pop(task.name, None)
@@ -508,6 +519,8 @@ class Runner:
                 #   continue 的話這一格會沒有任何紀錄就消失，所以照常連線跑這一格。
             if self._connect_with_retry(dev, task):
                 return task
+            if self.stop_event.is_set():
+                return None
             self._skip(when, task)
             self._task(task.name, "error", "連線失敗")
             for other in self._resumed:
@@ -541,6 +554,8 @@ class Runner:
             try:
                 dev.connect()
                 return True
+            except AdbCancelled:
+                return False
             except AdbError as e:
                 if attempt > CONNECT_RETRIES:
                     if task is None:

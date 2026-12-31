@@ -165,6 +165,10 @@ class Script:
     # 一輪最多幾分鐘，0 表示不限。用來終止規則互相觸發的循環（stuck_timeout 偵測不到）。
     # ⚠ 只給正常流程很短的腳本設，否則會中斷戰鬥。
     max_minutes: float = 0.0
+    # 連續這麼多秒沒有任何規則成立，就截圖並按返回鍵，0 表示不用。接住後備規則的 absent
+    # 剛好擋住的畫面（認得錨點但沒有規則可做），畫面有動畫時 stuck_timeout 接不到。
+    # ⚠ 只給「等待都有攔截規則」的腳本設：靠沒有規則成立來等待的腳本（副本戰鬥）會被打斷。
+    idle_timeout: float = 0.0
     # 等待時附在狀態後面的即時資訊，格式同 log_match。
     status: dict[str, Any] = field(default_factory=dict)
     # 腳本檔名（不含副檔名），當 state.json 的鍵前綴，避免不同腳本的同名規則共用計數。
@@ -309,6 +313,7 @@ class Script:
             on_finish=raw.get("on_finish") or [],
             stuck_timeout=float(raw.get("stuck_timeout", 90)),
             max_minutes=float(raw.get("max_minutes", 0)),
+            idle_timeout=float(raw.get("idle_timeout", 0)),
             status=raw.get("status") or {},
             stem=Path(name).stem,
         )
@@ -541,6 +546,7 @@ class Engine:
         self._status_hook = status_hook
         self._last_change = time.time()
         self._prev_frame: np.ndarray | None = None
+        self._idle_since = 0.0          # 從何時開始沒有任何規則成立，0 表示有規則成立
         self._until: datetime | None = None      # 到這個時刻就讓出執行權給下一個腳本
         self._yielded_now = False                # yield_if_due 剛讓出執行權，_execute 要中斷
         self._waiting_name: str | None = None
@@ -585,6 +591,7 @@ class Engine:
         self.yielded = False
         self._last_change = time.time()
         self._prev_frame = None
+        self._idle_since = 0.0
         self._waiting_name = None
         self._waiting_block_start = 0.0
         self._measure_logged.clear()
@@ -635,6 +642,7 @@ class Engine:
                 self._track_stuck(screen)
 
                 hit = self._match_rule(screen)
+                self._track_idle(screen, bool(hit))
                 if hit:
                     rule, match = hit
                     rule.mark_fired(time.time())
@@ -1030,6 +1038,26 @@ class Engine:
                         self.script.stuck_timeout)
             self.device.back()
             self._last_change = time.time()
+
+    def _track_idle(self, screen: np.ndarray, matched: bool) -> None:
+        """連續 `idle_timeout` 秒沒有任何規則成立時，截圖並按返回鍵。"""
+        now = time.time()
+        if matched or not self.script.idle_timeout:
+            self._idle_since = 0.0
+            return
+        if not self._idle_since:
+            self._idle_since = now
+            return
+        if now - self._idle_since > self.script.idle_timeout:
+            self._end_waiting_line()
+            log.warning("%.0f 秒沒有任何規則成立，存下截圖並按返回鍵",
+                        self.script.idle_timeout)
+            path = LOG_DIR / "frames" / f"{datetime.now():%m%d-%H%M%S}-idle.png"
+            vision.imwrite_unicode(path, screen)
+            log.info("已存截圖：%s", path)
+            if not self.dry_run:
+                self.device.back()
+            self._idle_since = 0.0
 
     def _yield_if_due(self) -> bool:
         """排定時刻到了就讓出執行權（回傳 True），沒到什麼都不做。"""

@@ -14,13 +14,16 @@
 from __future__ import annotations
 
 import ipaddress
+import json
 import re
 import socket
 import subprocess
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 from core import logger
+from core.config import ROOT, DeviceConfig
 
 log = logger.get("adb")
 
@@ -34,6 +37,10 @@ CANDIDATE_PORTS = _MUMU_PORTS + _OTHER_PORTS
 
 # 這幾個位址的掃描不出網卡，可以掃多埠
 _LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
+
+
+# 上次連上的模擬器的識別碼，換了 IP 之後用來認出同一台。
+IDENTITY_PATH = ROOT / "device.json"
 
 
 # adb 回報的狀態 → 中文。⚠ 無法辨識的狀態原樣顯示。
@@ -180,7 +187,8 @@ def lan_networks(host: str) -> list[ipaddress.IPv4Network]:
     return list(dict.fromkeys(n for n in [wanted, *local] if n))
 
 
-def find_on_lan(host: str, port: int, timeout: float = 0.5) -> list[str]:
+def find_on_lan(host: str, port: int, timeout: float = 0.5,
+                stop: threading.Event | None = None) -> list[str]:
     """在同一個網段找開著 `port` 的主機，回傳位址清單（不含 `host` 自己）。
 
     ⚠ 每台主機只連這一個埠、只連一次。對同一台連敲多個埠會被防毒判成連接埠掃描（見 probe_ports）。
@@ -193,8 +201,77 @@ def find_on_lan(host: str, port: int, timeout: float = 0.5) -> list[str]:
     log.info("%s:%d 沒有回應，在 %s 尋找開著同一個連接埠的裝置", host, port,
              "、".join(str(n) for n in networks))
     with ThreadPoolExecutor(max_workers=32) as pool:
-        opened = pool.map(lambda h: _tcp_open(h, port, timeout), hosts)
+        opened = pool.map(
+            lambda h: not (stop and stop.is_set()) and _tcp_open(h, port, timeout), hosts)
         return [h for h, ok in zip(hosts, opened) if ok]
+
+
+def _saved_identity() -> str:
+    try:
+        return str(json.loads(IDENTITY_PATH.read_text(encoding="utf-8")).get("android_id") or "")
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
+def remember(device) -> None:
+    """記下目前連上的這台模擬器的識別碼，給 relocate 用。讀不到就保留原本的。
+
+    ⚠ 只記設定的那個位址：`serial: auto` 可能挑到別台。
+    """
+    d = device.cfg.device
+    if not can_relocate(d) or device.serial != f"{d.host}:{d.port}":
+        return
+    current = device.android_id()
+    if not current or current == _saved_identity():
+        return
+    try:
+        IDENTITY_PATH.write_text(json.dumps({"android_id": current}), encoding="utf-8")
+    except OSError as e:
+        log.debug("識別碼寫不進 %s：%s", IDENTITY_PATH, e)
+
+
+def can_relocate(d: DeviceConfig) -> bool:
+    """設定的位址會不會因為換 IP 而失效：在區域網路上，而且不是指定序號。"""
+    try:
+        ip = ipaddress.IPv4Address(d.host)
+    except ValueError:
+        return False
+    return bool(d.port and ip.is_private and not ip.is_loopback
+                and d.serial in (None, "", "auto"))
+
+
+def relocate(device) -> str | None:
+    """設定的位址連不上時，在同一個網段找回同一台模擬器，回傳新的位址；找不到回傳 None。
+
+    ⚠ 一定要比對識別碼。只看「開著同一個埠、有裝遊戲」的話，自己的模擬器關機時會接到別人的那台。
+    """
+    d = device.cfg.device
+    want = _saved_identity()
+    if not can_relocate(d) or _tcp_open(d.host, d.port, 1.0):
+        return None                 # 位址沒有換，是別的原因連不上
+    if not want:
+        log.info("還沒有記錄過這台模擬器的識別碼，不能自動尋找新的位址，請用介面上的「探索」")
+        return None
+
+    same: list[str] = []
+    with device.interruptible():
+        for host in find_on_lan(d.host, d.port, stop=device.stop_event):
+            target = f"{host}:{d.port}"
+            try:
+                out = device._run(["connect", target], timeout=6).stdout.decode("utf-8", "ignore")
+                if "connected to" not in out:
+                    continue
+                if device.android_id(target) == want:
+                    same.append(host)
+                elif "already" not in out:
+                    device._run(["disconnect", target], timeout=6)
+            except subprocess.TimeoutExpired:
+                continue
+    if len(same) > 1:
+        log.warning("找到 %d 台識別碼相同的模擬器（%s），無法判斷是哪一台，請用介面上的「探索」選擇",
+                    len(same), "、".join(same))
+        return None
+    return same[0] if same else None
 
 
 def _query(adb: str, serial: str, prop: str, timeout: int) -> str:

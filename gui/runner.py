@@ -32,6 +32,8 @@ class RunnerThread(threading.Thread):
             # 任務卡要指名是哪一個腳本，所以和 status 分開
             task_hook=lambda name, state, note: channel.send(
                 "task", {"name": name, "state": state, "note": note}),
+            # 模擬器換了 IP，裝置面板與標題列跟著更新
+            device_hook=lambda host: channel.send("device_host", host),
         )
 
     def run(self) -> None:

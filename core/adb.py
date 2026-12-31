@@ -321,6 +321,16 @@ class Device:
         return any(s == self.serial and state == "device"
                    for s, state in self.list_devices())
 
+    def android_id(self, serial: str | None = None) -> str:
+        """這台模擬器的識別碼，IP 換掉也不會變。讀不到回傳空字串。"""
+        try:
+            proc = self._run(["-s", serial or self.serial, "shell",
+                              "settings get secure android_id"], timeout=6)
+        except subprocess.TimeoutExpired:
+            return ""
+        text = proc.stdout.decode("utf-8", "ignore").strip()
+        return text if re.fullmatch(r"[0-9a-f]{8,}", text) else ""
+
     def _verify_spec(self) -> None:
         """檢查解析度與 DPI，不符只警告不中斷。規格正常時只在第一次寫紀錄。"""
         size = self.shell("wm size")

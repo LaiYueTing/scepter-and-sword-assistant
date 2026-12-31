@@ -85,6 +85,10 @@ export const useHostStore = defineStore('host', {
             this.taskStates[data.name] = { state: data.state, note: data.note }
             if (data.name === 'rift' && data.state !== 'running') this.riftPending = false
             break
+          case 'device_host':
+            // 模擬器換了 IP，後端已寫回設定檔
+            this.device = { ...this.device, host: data }
+            break
           case 'paused':
             this.paused = data
             break

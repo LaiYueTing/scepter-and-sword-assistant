@@ -7,11 +7,12 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import Callable
 
-from . import logger, vision
+from . import confedit, discover, logger, vision
 from .adb import AdbCancelled, AdbError, Device
 from .config import VERSION, Config, TaskConfig, resource_files
 from .engine import Engine, Script
@@ -26,6 +27,9 @@ CONNECT_RETRIES = 3
 CONNECT_RETRY_DELAY = 30
 # 有連線失敗跳過的格子時，兩個排定時刻之間每隔幾秒試連一次，連上就先補跑。
 RECONNECT_PROBE = 600
+# 模擬器的位址連不上時，隔這麼多秒才再找一次網段。
+# ⚠ 不可每次試連都找：模擬器關機一整天的話，會反覆連遍網段上的每一台。
+LAN_SEARCH_INTERVAL = 1800
 # 暫停期間經過的排定時刻，過了這麼多秒以內仍照常執行，更久的依補跑的規則決定。
 PAUSE_GRACE = 1800
 
@@ -78,6 +82,7 @@ class Runner:
         interactive: bool = False,
         task_hook: Callable[[str, str, str], None] | None = None,
         wait_first: bool = False,
+        device_hook: Callable[[str], None] | None = None,
     ):
         self.cfg = cfg
         self.tasks = tasks
@@ -89,6 +94,10 @@ class Runner:
         self.status_hook = status_hook
         # (腳本名, 狀態, 說明)。介面用它更新任務卡，命令列不接這個。
         self.task_hook = task_hook
+        # 模擬器換了 IP 時收到新的位址，介面用它更新畫面。
+        self.device_hook = device_hook
+        # 上一次找網段的時間（time.monotonic），見 _relocate
+        self._searched_at: float | None = None
         # 只有終端機才提示 Ctrl+C
         self.interactive = interactive
         # 要立刻跑的腳本（介面上的「虛空裂縫」按鈕）。
@@ -184,7 +193,7 @@ class Runner:
         if self.one_shot:
             self._status("連線中")
             try:
-                dev.connect()
+                self._connect(dev)
             except AdbCancelled:
                 self._status("已停止")
                 return 0
@@ -337,7 +346,7 @@ class Runner:
             return False
         self._status("重新連線")
         try:
-            dev.connect()
+            self._connect(dev)
         except AdbCancelled:
             return False
         except AdbError as e:
@@ -536,13 +545,55 @@ class Runner:
         self._status("試著重新連線")
         try:
             with _quiet("adb"):
-                dev.connect()
+                self._connect(dev)
         except AdbError:
             return None
         early = self._recoverable()
         if early:
             log.info("連線恢復了，先補跑連線失敗時跳過的腳本")
         return early[0] if early else None
+
+    def _connect(self, dev: Device) -> None:
+        """連線；連不上而且模擬器換了 IP 時，改用新的位址再連。仍連不上拋 AdbError。"""
+        try:
+            dev.connect()
+        except AdbCancelled:
+            raise
+        except AdbError:
+            if not self._relocate(dev):
+                raise
+            dev.connect()
+        if discover.can_relocate(self.cfg.device):
+            with dev.interruptible():
+                discover.remember(dev)
+
+    def _relocate(self, dev: Device) -> bool:
+        """在同一個網段找回換了 IP 的模擬器，找到就更新設定檔。回傳有沒有找到。"""
+        now = time.monotonic()
+        if (not discover.can_relocate(self.cfg.device) or self._searched_at is not None
+                and now - self._searched_at < LAN_SEARCH_INTERVAL):
+            return False
+        self._searched_at = now
+        self._status("連不上模擬器，正在尋找新的位址")
+        host = discover.relocate(dev)
+        if host is None:
+            return False
+        device = self.cfg.device
+        old, device.host = device.host, host
+        dev.serial = device.target
+        self._searched_at = None            # 之後再換 IP 可以馬上找
+        try:
+            confedit.save(self.cfg.path, {("device", "host"): host})
+            log.info("模擬器的 IP 由 %s 換成 %s，已更新設定檔", old, host)
+        except OSError as e:
+            log.warning("模擬器的 IP 由 %s 換成 %s，但設定檔寫不進去，下次啟動會再找一次：%s",
+                        old, host, e)
+        if self.device_hook is not None:
+            try:
+                self.device_hook(host)
+            except Exception:
+                pass
+        return True
 
     def _connect_with_retry(self, dev: Device, task: TaskConfig | None) -> bool:
         """連線，連不上就隔 CONNECT_RETRY_DELAY 秒再試，全部失敗才放掉這一格。
@@ -552,7 +603,7 @@ class Runner:
         for attempt in range(1, CONNECT_RETRIES + 2):
             self._status("連線中" if task is None else "重新連線")
             try:
-                dev.connect()
+                self._connect(dev)
                 return True
             except AdbCancelled:
                 return False

@@ -7,6 +7,7 @@ config.yaml.check
 
 # 跨執行保留的每日計數（今天打了幾場、捐了幾次）
 state.json
+device.json
 
 # 介面偏好（主題、視窗大小、關閉時的選擇）。那是「這台機器上這個人的喜好」
 ui.json

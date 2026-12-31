@@ -54,6 +54,7 @@ class Api:
         # 視窗縮到系統匣之後的通知掛鉤
         self._on_hidden = None
         self._on_painted = None
+        self._place_max_button = None
 
     # ================= 設定 =================
 
@@ -554,6 +555,17 @@ class Api:
 
     def win_is_maximized(self, _: dict) -> dict:
         return {"value": self._maximized()}
+
+    def set_max_button_hook(self, fn) -> None:
+        """最大化鈕的位置改變時要做的事（貼齊版面選單，見 gui/frame.py）。"""
+        self._place_max_button = fn
+
+    def win_max_button(self, params: dict) -> dict:
+        """前端回報最大化鈕的位置，實體像素。"""
+        if self._place_max_button is not None:
+            self._place_max_button(*(round(float(params.get(k) or 0))
+                                     for k in ("right", "top", "width", "height")))
+        return {}
 
     def set_hidden_hook(self, fn) -> None:
         """視窗縮到系統匣之後要做的事（跳氣泡通知）。"""

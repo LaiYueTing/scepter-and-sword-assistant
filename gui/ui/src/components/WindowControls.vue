@@ -1,20 +1,53 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { Minus, Square, Copy, X } from 'lucide-vue-next'
 import { api } from '../bridge'
 
 const maximized = ref(false)
+const maxButton = ref(null)
+// 最大化鈕上疊著系統的子視窗（貼齊版面用），CSS 的 :hover 收不到，由後端回報。
+const maxHover = ref(false)
+let offHover = null
+let timer = null
 
-onMounted(async () => {
-  maximized.value = await api.win.isMaximized()
-})
-
-// ⚠ 最大化狀態每次重新查詢，不自己記旗標。
-const minimize = () => api.win.minimize()
-const toggle = async () => {
-  await api.win.toggleMaximize()
+/**
+ * 視窗大小改變之後：重新查詢最大化狀態，並回報最大化鈕的位置（實體像素）。
+ *
+ * ⚠ 最大化狀態每次重新查詢，不自己記旗標：雙擊標題列、貼齊、Win+↑ 都不經過這裡。
+ */
+async function sync() {
+  const r = maxButton.value?.getBoundingClientRect()
+  if (r) {
+    const k = window.devicePixelRatio
+    api.win.maxButton({
+      right: (window.innerWidth - r.left) * k,
+      top: r.top * k,
+      width: r.width * k,
+      height: r.height * k
+    })
+  }
   maximized.value = await api.win.isMaximized()
 }
+
+function onResize() {
+  clearTimeout(timer)
+  timer = setTimeout(sync, 80)
+}
+
+onMounted(() => {
+  sync()
+  window.addEventListener('resize', onResize)
+  offHover = api.win.onMaxHover((on) => (maxHover.value = on))
+})
+
+onBeforeUnmount(() => {
+  clearTimeout(timer)
+  window.removeEventListener('resize', onResize)
+  offHover?.()
+})
+
+const minimize = () => api.win.minimize()
+const toggle = () => api.win.toggleMaximize()
 const close = () => api.win.close()
 </script>
 
@@ -24,7 +57,13 @@ const close = () => api.win.close()
     <button class="ctl" title="最小化" @click="minimize">
       <Minus :size="15" />
     </button>
-    <button class="ctl" :title="maximized ? '還原' : '最大化'" @click="toggle">
+    <button
+      ref="maxButton"
+      class="ctl"
+      :class="{ hover: maxHover }"
+      :title="maximized ? '還原' : '最大化'"
+      @click="toggle"
+    >
       <Copy v-if="maximized" :size="13" />
       <Square v-else :size="12" />
     </button>
@@ -48,7 +87,8 @@ const close = () => api.win.close()
   cursor: pointer;
   transition: background 0.12s, color 0.12s;
 }
-.ctl:hover {
+.ctl:hover,
+.ctl.hover {
   background: var(--bg-3);
   color: var(--text-0);
 }

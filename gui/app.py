@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import ctypes
 import json
 import logging
 import os
@@ -21,6 +20,7 @@ from core.config import BUNDLE, VERSION, Config
 from core import uistate
 from .api import Api
 from .bridge import Channel, WebLogHandler
+from .frame import NativeFrame
 from .tray import Tray
 
 log = logger.get("gui")
@@ -56,28 +56,6 @@ def _quiet_disposed(record: logging.LogRecord) -> bool:
             and "Failed to delete user data folder" not in message)
 
 
-def _allow_taskbar_minimize(window) -> None:
-    """補上 `WS_MINIMIZEBOX`，讓點工作列圖示可以縮小視窗。
-
-    無邊框視窗（FormBorderStyle.None）沒有這個樣式位元，WinForms 也不理會 `MinimizeBox`。
-
-    ⚠ 要排在最後一次設定 `Opacity` 之後（見 `_show_opaque`）：`Opacity` 會讓 WinForms 重套視窗樣式。
-    """
-    try:
-        handle = window.native.Handle.ToInt64()
-        user32 = ctypes.windll.user32
-        user32.GetWindowLongPtrW.restype = ctypes.c_longlong
-        user32.GetWindowLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_int]
-        user32.SetWindowLongPtrW.restype = ctypes.c_longlong
-        user32.SetWindowLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_int,
-                                             ctypes.c_longlong]
-        gwl_style, ws_minimizebox = -16, 0x00020000
-        style = user32.GetWindowLongPtrW(handle, gwl_style)
-        user32.SetWindowLongPtrW(handle, gwl_style, style | ws_minimizebox)
-    except Exception as e:
-        log.warning("補不上視窗的縮小樣式，工作列點圖示不會縮小：%s", e)
-
-
 def _set_opacity(window, value: float) -> None:
     """設定視窗不透明度。⚠ 失敗時不可往上拋：呼叫端接著要關閉啟動畫面。"""
     try:
@@ -98,11 +76,11 @@ def _show_transparent(window) -> None:
     window.show()
 
 
-def _show_opaque(window) -> None:
-    """顯示視窗並切成不透明，補回工作列點圖示縮小需要的樣式。"""
+def _show_opaque(window, frame: NativeFrame) -> None:
+    """顯示視窗並切成不透明，補回系統視窗操作需要的樣式。⚠ 順序見 NativeFrame.apply。"""
     window.show()
     _set_opacity(window, 1)
-    _allow_taskbar_minimize(window)
+    frame.apply()
 
 
 def _restore(window) -> None:
@@ -207,6 +185,12 @@ def main() -> int:
     )
     # ⚠ 視窗走 `attach_window()`，不可掛成 `api.window`（見 Api.attach_window）。
     api.attach_window(window)
+    # 拖曳、雙擊標題列與貼齊版面。⚠ 要在 webview.start 之前建立（見 NativeFrame）。
+    frame = NativeFrame(
+        window,
+        on_hover=lambda on: channel.send("max_hover", on),
+        on_toggle=lambda: api.win_toggle_maximize({}))
+    api.set_max_button_hook(frame.place_button)
 
     reveal_once = threading.Lock()
 
@@ -215,7 +199,7 @@ def main() -> int:
         if not reveal_once.acquire(blocking=False):
             return
         reveal_fallback.cancel()
-        _show_opaque(window)
+        _show_opaque(window, frame)
         splash.close()
 
     # ⚠ WebView2 載入失敗時不會有回報，少了這個保險，程式會在背景執行而看不到任何畫面。

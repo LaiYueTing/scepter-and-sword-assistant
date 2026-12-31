@@ -67,6 +67,12 @@ function shell() {
       minimize: () => call('win_minimize'),
       toggleMaximize: () => call('win_toggle_maximize'),
       isMaximized: async () => (await call('win_is_maximized')).result?.value ?? false,
+      maxButton: (rect) => call('win_max_button', rect),
+      onMaxHover(fn) {
+        const handler = (event, data) => event === 'max_hover' && fn(data)
+        listeners.add(handler)
+        return () => listeners.delete(handler)
+      },
       close: () => call('win_close')
     },
     app: {

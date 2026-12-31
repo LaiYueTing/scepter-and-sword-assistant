@@ -9,6 +9,7 @@
   4. 待命啟動：第一輪等排定時刻，今天錯過的排在那一輪之後，啟動時不連線
   5. 兩個排定時刻之間定期試連，連上就先補跑
   6. 啟動時連不上不結束排程，佇列記成跳過
+  7. 試連拖過了排定時刻，那一格照常執行
 """
 import os
 import sys
@@ -248,6 +249,42 @@ finally:
     runner_mod.datetime = orig_dt
 check("沒有可以補的就不提早試連", woke == [None] and got is chores,
       f"{woke} {got and got.name}")
+
+# 試連失敗時拖過了排定時刻（12/27 13:59:19 開始、14:00:01 才失敗）：那一格要照常跑
+r = runner()
+chaos = TaskConfig(name="chaos", daily_at=["14:00"])
+r.tasks = TASKS + [chaos]
+r._skip(at(8, 5), dungeon)
+clock = {"now": at(13, 49)}
+
+
+class FakeDT3(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return clock["now"]
+
+
+def sleep3(when, task, wake=None):
+    clock["now"] = wake if wake is not None else when
+    return True
+
+
+def slow_probe(dev):
+    clock["now"] += timedelta(seconds=42)       # 試連逾時
+    return None
+
+
+r._sleep_until = sleep3
+r._probe = slow_probe
+runner_mod.datetime = FakeDT3
+try:
+    dev = FlakyDevice(fails=0)
+    clock["now"] = at(13, 49) + timedelta(seconds=30)   # 試連排在 13:59:30
+    got = r._wait_for_next(dev, r.tasks)
+finally:
+    runner_mod.datetime = orig_dt
+check("試連拖過 14:00，混沌侵襲那一格照常連線執行", got is chaos,
+      f"{got and got.name}，{clock['now']:%H:%M:%S}")
 
 print("啟動時連不上")
 

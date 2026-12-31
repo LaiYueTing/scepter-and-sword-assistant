@@ -464,9 +464,12 @@ class Runner:
                 task = self._injected.pop(0)       # 被叫醒：先跑加入的那個
             elif probe is not None and datetime.now() < when:
                 early = self._probe(dev)
-                if early is not None:
-                    return early
-                continue
+                if datetime.now() < when:
+                    if early is not None:
+                        return early
+                    continue
+                # ⚠ 試連失敗要約 42 秒，可能拖過排定時刻。next_scheduled 只看未來，
+                #   continue 的話這一格會沒有任何紀錄就消失，所以照常連線跑這一格。
             if self._connect_with_retry(dev, task):
                 return task
             self._skip(when, task)

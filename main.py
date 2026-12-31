@@ -381,15 +381,19 @@ def cmd_explain(args) -> int:
         notes = []
         ok = True
 
-        for name in rule.require:
-            try:
-                s = _v.score(screen, name)
-            except FileNotFoundError:
-                notes.append(f"require {name}=缺模板")
-                ok = False
-                continue
-            notes.append(f"require {name}={s:.2f}")
-            if s < th:
+        for item in rule.require:
+            # 清單項目是「任一個存在即可」，取最高分。
+            group = [item] if isinstance(item, str) else item
+            best = -1.0
+            for name in group:
+                try:
+                    s = _v.score(screen, name)
+                except FileNotFoundError:
+                    notes.append(f"require {name}=缺模板")
+                    continue
+                notes.append(f"require {name}={s:.2f}")
+                best = max(best, s)
+            if best < th:
                 ok = False
 
         if rule.measure:

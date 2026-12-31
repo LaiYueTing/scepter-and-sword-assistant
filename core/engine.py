@@ -78,6 +78,7 @@ class Rule:
     """一條規則：條件成立時執行一串動作。
 
     條件欄位之間是 AND：require 全部存在、measure 符合門檻、template 任一符合。
+    require 的項目可以是清單，表示清單裡任一個存在即可。
     template 和 absent 不能併用（有 template 時 absent 會被忽略）。
     """
 
@@ -87,7 +88,8 @@ class Rule:
     region: tuple[int, int, int, int] | None = None     # 規則級，不能只套在單一模板
     absent: list[str] = field(default_factory=list)     # 全都找不到時才觸發
     # 前置條件：這些模板必須全部存在，一律全畫面搜尋，不受 region 限制。
-    require: list[str] = field(default_factory=list)
+    # 項目是清單時，清單裡任一個存在即可（[A, [B, C]] ＝ A 而且 B 或 C）。
+    require: list[str | list[str]] = field(default_factory=list)
     # 量顏色寬度的條件（順序條、血條），欄位見 measure_raw()。
     measure: dict[str, Any] | None = None
     # 找指定顏色的色塊，外框當比對結果（tap_match 點中心），欄位見 vision.find_blob()。
@@ -173,7 +175,9 @@ class Script:
         names: set[str] = set()
         blocks = [r.actions for r in self.rules] + [self.on_finish]
         for rule in self.rules:
-            names |= set(rule.template) | set(rule.absent) | set(rule.require)
+            names |= set(rule.template) | set(rule.absent)
+            for item in rule.require:
+                names |= {item} if isinstance(item, str) else set(item)
         for actions in blocks:
             for action in actions:
                 for verb, arg in action.items():
@@ -212,7 +216,8 @@ class Script:
                     threshold=item.get("threshold"),
                     region=tuple(region) if region else None,
                     absent=as_list(item.get("absent")),
-                    require=as_list(item.get("require")),
+                    require=[r if isinstance(r, str) else list(r)
+                             for r in as_list(item.get("require"))],
                     measure=item.get("measure"),
                     blob=item.get("blob"),
                     pick=item.get("pick", "best"),
@@ -813,7 +818,9 @@ class Engine:
                 return False, None
 
         if rule.require and not all(
-            self._find(screen, name, th) for name in rule.require
+            any(self._find(screen, name, th) for name in
+                ([item] if isinstance(item, str) else item))
+            for item in rule.require
         ):
             return False, None
 

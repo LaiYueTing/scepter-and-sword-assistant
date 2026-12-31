@@ -116,6 +116,17 @@ rules:
       - tap_match: []
       - wait: 1.5
 
+  - name: 自動模式面板已在執行 → 點面板外面關閉
+    # 戰鬥中按返回鍵只會跳「正在戰鬥中，無法返回」，所以和下一條輪流試。
+    # 關不掉也不影響戰鬥：自動模式照常進行，打完會換到結算頁。
+    require: [label_auto_prepare]
+    absent: [btn_start_auto]
+    when_option: auto_battle_mode
+    cooldown: 10
+    do:
+      - tap: [45, 620]          # 面板左側外面，避開齒輪 (46, 838)
+      - wait: 1
+
   - name: 自動模式面板已在執行 → 關閉面板
     # 面板開著但沒有「開啟自動模式」按鈕，代表已經在執行，關掉面板即可。
     # ⚠ 要設 cooldown：按下返回到面板收起需要一兩秒，期間會重複觸發。
@@ -836,9 +847,11 @@ rules:
     #   - 戰鬥：齒輪、回合條、四個評級徽章（紫色關卡齒輪只有 0.727，徽章 0.998、
     #     非戰鬥畫面 ≤0.377）
     #   - 開機：logo、檢查網路、標題選單（遊戲內樣本 ≤0.53）
+    #   - 自動模式面板：戰鬥中關不掉，會一直蓋到這一場打完
     absent: [nav_home, btn_back_arrow, btn_settings_gear, label_round,
              rank_live_d, rank_live_c, rank_live_b, rank_live_a,
-             label_boot_logo, label_boot_network, label_title_menu]
+             label_boot_logo, label_boot_network, label_title_menu,
+             label_auto_prepare]
     threshold: 0.78
     sustain: 45
     max_fires: 5          # 用完之後由下一條重新啟動遊戲
@@ -855,7 +868,8 @@ rules:
     # ⚠ 上一條一定要有 max_fires，否則這條永遠輪不到。
     absent: [nav_home, btn_back_arrow, btn_settings_gear, label_round,
              rank_live_d, rank_live_c, rank_live_b, rank_live_a,
-             label_boot_logo, label_boot_network, label_title_menu]
+             label_boot_logo, label_boot_network, label_title_menu,
+             label_auto_prepare]
     threshold: 0.78
     sustain: 45
     max_fires: 3      # 用完之後由下一條結束本輪
@@ -868,7 +882,8 @@ rules:
     # ⚠ 一定要有這條：最後手段本身也要有上限，否則會每 30 秒重新啟動一次遊戲。
     absent: [nav_home, btn_back_arrow, btn_settings_gear, label_round,
              rank_live_d, rank_live_c, rank_live_b, rank_live_a,
-             label_boot_logo, label_boot_network, label_title_menu]
+             label_boot_logo, label_boot_network, label_title_menu,
+             label_auto_prepare]
     threshold: 0.78
     sustain: 45
     do:

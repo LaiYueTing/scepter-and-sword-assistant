@@ -75,6 +75,7 @@ class Api:
             "tasks": [self._task_json(t) for t in cfg.tasks],
             "options": self._options_json(cfg),
             "running": self.is_running(),
+            "paused": self.is_paused(),
         }
 
     @staticmethod
@@ -287,6 +288,21 @@ class Api:
     def running(self, _: dict) -> dict:
         return {"running": self.is_running()}
 
+    def is_paused(self) -> bool:
+        return self.is_running() and self._runner.paused
+
+    def pause(self, params: dict) -> dict:
+        """暫停（`on` 為真）或繼續。人留在當時的畫面，不做結束程序。"""
+        if not self.is_running():
+            raise RuntimeError("沒有在執行")
+        if self._runner.stop_event.is_set():
+            raise RuntimeError("正在停止中，不能暫停")
+        on = bool(params.get("on"))
+        self._runner.set_paused(on)
+        self._channel.send("paused", on)
+        self._channel.send("status", "正在做的動作完成後暫停" if on else "繼續執行")
+        return {"paused": on}
+
     def start(self, params: dict) -> dict:
         if self.is_running():
             raise RuntimeError("已經在執行了")
@@ -319,6 +335,8 @@ class Api:
         if self.is_running():
             if self._runner.stop_event.is_set():
                 raise RuntimeError("正在停止中，等它結束再按")
+            if self._runner.paused:
+                raise RuntimeError("已暫停，請先按「繼續」")
             cfg = self._cfg or Config.load()
             return {"now": self._runner.runner.inject(cfg.task_of(name))}
         self.start({"only": name, "once": True})

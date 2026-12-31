@@ -26,6 +26,8 @@ CONNECT_RETRIES = 3
 CONNECT_RETRY_DELAY = 30
 # 有連線失敗跳過的格子時，兩個排定時刻之間每隔幾秒試連一次，連上就先補跑。
 RECONNECT_PROBE = 600
+# 暫停期間經過的排定時刻，過了這麼多秒以內仍照常執行，更久的依補跑的規則決定。
+PAUSE_GRACE = 1800
 
 
 def next_scheduled(
@@ -101,12 +103,26 @@ class Runner:
         self._skipped: list[tuple[datetime, TaskConfig]] = []
         # 上一次寫進紀錄的「下一輪排在」，見 _sleep_until
         self._announced: tuple[datetime, str] | None = None
+        # 設定時表示暫停中，引擎與排程等待都會停住
+        self.pause_event = threading.Event()
+        # 排程等待時的暫停拖過了排定時刻：暫停的起點，見 _wait_for_next
+        self._held_from: datetime | None = None
+        # 暫停期間經過、繼續之後要接著跑的腳本
+        self._resumed: list[TaskConfig] = []
 
     # ---------- 對外 ----------
 
     def stop(self) -> None:
         """要求結束。等待中的引擎會在一個 tick 內醒來，結束程序照常執行。"""
         self.stop_event.set()
+
+    def pause(self) -> None:
+        """暫停：正在做的動作做完就停住，不做結束程序。排程等待中也會停住。"""
+        self.pause_event.set()
+
+    def resume(self) -> None:
+        """從暫停的地方繼續。"""
+        self.pause_event.clear()
 
     def inject(self, task: TaskConfig) -> bool:
         """加入一個不在排程裡的腳本跑一輪。回傳 True 代表會立刻開始。
@@ -207,6 +223,7 @@ class Runner:
                         stop_event=self.stop_event, status_hook=self.status_hook)
                 else:
                     engine.reset()   # 同一個腳本再跑一輪，清掉上一輪的規則狀態
+                engine.pause_event = self.pause_event
                 self._task(current.name, "running", "執行中")
                 self._running = (current.name, engine)
                 started = datetime.now()
@@ -246,9 +263,14 @@ class Runner:
 
                 # 執行期間經過的排定時刻排到佇列最前面（見 _passed_during）。
                 if self.cfg.runtime.catch_up:
-                    late = [t for t in self._passed_during(
-                                started, datetime.now(), current)
-                            if t not in queue]
+                    now = datetime.now()
+                    if getattr(engine, "paused_seconds", 0):
+                        # 暫停可能長達數小時，太久以前的時刻依補跑的規則決定。
+                        passed = self._worth_running(
+                            self._slots_between(started, now, current), now)
+                    else:
+                        passed = self._passed_during(started, now, current)
+                    late = [t for t in passed if t not in queue]
                     if late:
                         log.info("執行期間經過了「%s」的排定時刻，接著補跑",
                                  "」「".join(self._title(t) for t in late))
@@ -423,6 +445,8 @@ class Runner:
         """
         if self._injected:
             return self._injected.pop(0)
+        if self._resumed:
+            return self._resumed.pop(0)
         if self.wait_first:
             # 待命啟動：第一輪一律等排定時刻，之後照常。
             self.wait_first = False
@@ -461,8 +485,19 @@ class Runner:
                     probe = None
             if not self._sleep_until(when, task, probe):
                 return None
+            held, self._held_from = self._held_from, None
+            if held is not None:
+                # 暫停拖過了排定時刻：期間經過的每一格都要決定跑不跑。
+                now = datetime.now()
+                self._resumed = self._worth_running(
+                    self._slots_between(held, now), now)
             if self._injected:
                 task = self._injected.pop(0)       # 被叫醒：先跑加入的那個
+            elif held is not None:
+                if not self._resumed:
+                    log.info("暫停期間經過的排定時刻不補跑，等下一個時刻")
+                    continue
+                task = self._resumed.pop(0)
             elif probe is not None and datetime.now() < when:
                 early = self._probe(dev)
                 if datetime.now() < when:
@@ -475,6 +510,9 @@ class Runner:
                 return task
             self._skip(when, task)
             self._task(task.name, "error", "連線失敗")
+            for other in self._resumed:
+                self._skip(when, other)
+            self._resumed = []
         return None
 
     def _probe(self, dev: Device) -> TaskConfig | None:
@@ -528,11 +566,18 @@ class Runner:
         ⚠ 起點退到整分鐘：`start` 比排定時刻晚幾百毫秒，同一分鐘的腳本會落在區間外。
         ⚠ 排除剛跑完的腳本自己那一格：它就是被那一格叫起來的。
         """
+        return [task for _, task in self._slots_between(start, end, current)]
+
+    def _slots_between(
+        self, start: datetime, end: datetime, current: TaskConfig | None = None
+    ) -> list[tuple[datetime, TaskConfig]]:
+        """區間內的每一個 (排定時刻, 腳本)，依時刻排序。約束見 _passed_during。"""
         base = start.replace(second=0, microsecond=0)
         found: list[tuple[datetime, TaskConfig]] = []
+        days = [start.date() + timedelta(days=i)
+                for i in range((end.date() - start.date()).days + 1)]
         for task in self.tasks:
-            # 跨午夜的執行要兩天都看
-            for day in {start.date(), end.date()}:
+            for day in days:            # 跨午夜的執行每一天都要看
                 for hh, mm in task.times_on(day):
                     when = datetime.combine(day, datetime.min.time()).replace(
                         hour=hh, minute=mm)
@@ -541,7 +586,27 @@ class Runner:
                     if task is current and when <= start:
                         continue        # 它就是被這一格叫起來的
                     found.append((when, task))
-        return [task for _, task in sorted(found, key=lambda pair: pair[0])]
+        return sorted(found, key=lambda pair: pair[0])
+
+    def _worth_running(
+        self, slots: list[tuple[datetime, TaskConfig]], now: datetime
+    ) -> list[TaskConfig]:
+        """暫停期間經過的時刻裡，繼續之後仍要跑的腳本，最近的排前面，不重複。
+
+        剛過不久（PAUSE_GRACE）的照常跑，更久的規則和開機補跑（_missed_today）相同。
+        """
+        clock = (now.hour, now.minute)
+        found: list[TaskConfig] = []
+        for when, task in reversed(slots):
+            if task in found:
+                continue
+            fresh = (now - when).total_seconds() <= PAUSE_GRACE
+            late_ok = (self.cfg.runtime.catch_up and task.catch_up
+                       and when.date() == now.date()
+                       and not any(t > clock for t in task.times_on(now.date())))
+            if fresh or late_ok:
+                found.append(task)
+        return found
 
     def _task(self, name: str, state: str, note: str) -> None:
         if self.task_hook is not None:
@@ -572,8 +637,23 @@ class Runner:
                      "，按 Ctrl + C 可結束" if self.interactive else "")
         self.waiting = True
         shown = ""
+        paused_at: datetime | None = None
         try:
             while True:
+                if self.pause_event.is_set():
+                    if paused_at is None:
+                        paused_at = datetime.now()
+                        log.info("排程已暫停，到了排定時刻也不會開始")
+                        self._status("已暫停，到了排定時刻也不會開始")
+                    if self.stop_event.wait(0.3):
+                        return False
+                    continue
+                if paused_at is not None:
+                    log.info("排程繼續，暫停了 %s", logger.pretty_seconds(
+                        (datetime.now() - paused_at).total_seconds()))
+                    if datetime.now() >= when:
+                        self._held_from = paused_at
+                    paused_at, shown = None, ""
                 remain = (when - datetime.now()).total_seconds()
                 if remain <= 0 or self._injected:
                     return True

@@ -47,6 +47,17 @@ class RunnerThread(threading.Thread):
         if error:
             self.channel.send("failed", error)
 
+    @property
+    def paused(self) -> bool:
+        return self.runner.pause_event.is_set()
+
+    def set_paused(self, value: bool) -> None:
+        """暫停或繼續。暫停要等正在做的動作做完才生效。"""
+        if value:
+            self.runner.pause()
+        else:
+            self.runner.resume()
+
     def request_stop(self) -> None:
         """要求結束。引擎會在一個 tick 內醒來，結束程序照常跑完。"""
         self.stop_event.set()

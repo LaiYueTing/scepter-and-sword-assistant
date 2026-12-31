@@ -524,6 +524,11 @@ def _option_ok(spec: str, options: dict[str, Any]) -> bool:
 class Engine:
     """執行腳本的主迴圈。"""
 
+    # 暫停要求，由 Runner 設定。None 表示不支援暫停。
+    pause_event: threading.Event | None = None
+    # 這一輪總共暫停了幾秒
+    paused_seconds = 0.0
+
     def __init__(
         self, device: Device, script: Script, repeat: int = 0, dry_run: bool = False,
         stop_event: threading.Event | None = None,
@@ -621,12 +626,18 @@ class Engine:
           不經過 `count` 的路徑（副本「未達 S → 退出重打」）要在開始下一場之前放 `yield_if_due`。
         """
         self._until = until
-        if self.script.package:
+        self.paused_seconds = 0.0
+        self._hold_if_paused()
+        if self.script.package and not self._stop_event.is_set():
             self._ensure_app()
 
         started = time.time()
         try:
             while not self._stop and not self._stop_event.is_set():
+                held = self._hold_if_paused()
+                if held:
+                    started += held         # 暫停的時間不算進 max_minutes
+                    continue
                 if self.repeat and self.completed >= self.repeat:
                     log.info("已完成目標次數 %d 次", self.completed)
                     break
@@ -681,6 +692,34 @@ class Engine:
         """使用者中斷這一輪：立刻結束，不跑結束程序。"""
         self._skip_cleanup = True
         self._stop = True
+
+    def _hold_if_paused(self) -> float:
+        """暫停期間停在這裡，回傳停了幾秒。停止與中斷照常生效。
+
+        ⚠ 只在兩輪之間檢查，不在動作中途停下，否則會留下做到一半的操作。
+        ⚠ 繼續時所有計時歸零：暫停期間使用者可能操作過遊戲，舊的計時會讓後備規則立刻成立。
+        """
+        if self.pause_event is None or not self.pause_event.is_set():
+            return 0.0
+        self._end_waiting_line()
+        log.info("「%s」已暫停", self.script.name)
+        self._emit_status("已暫停")
+        began = time.time()
+        while self.pause_event.is_set() and not self._stop:
+            if self._stop_event.wait(0.3):
+                break
+        held = max(time.time() - began, 0.001)
+        self.paused_seconds += held
+        if not self._stop and not self._stop_event.is_set():
+            log.info("繼續執行「%s」，暫停了 %s", self.script.name,
+                     logger.pretty_seconds(held))
+        self._last_change = time.time()
+        self._prev_frame = None
+        self._idle_since = 0.0
+        self._blob_avoid = []
+        for rule in self.script.rules:
+            rule._since = 0.0
+        return held
 
     def _sleep(self, seconds: float) -> bool:
         """可被中斷的等待，回傳是否被要求停止。

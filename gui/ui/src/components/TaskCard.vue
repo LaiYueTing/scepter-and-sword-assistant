@@ -26,6 +26,7 @@ const TONES = { running: 'ok', done: 'accent', error: 'bad' }
 
 const badge = computed(() => {
   const s = live.value?.state
+  if (s === 'running' && host.paused) return { text: '已暫停', tone: 'warn', live: false }
   if (s) return { text: live.value.note || s, tone: TONES[s] || 'ok', live: s === 'running' }
   if (!props.task.enabled) return { text: '已停用', tone: 'off', live: false }
   return { text: '待命', tone: 'idle', live: false }

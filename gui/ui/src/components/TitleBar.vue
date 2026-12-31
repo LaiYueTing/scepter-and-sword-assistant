@@ -71,7 +71,8 @@ const deviceSub = computed(() => {
 const runningTask = computed(() => {
   if (!host.running) return null
   const hit = host.tasks.find((t) => host.taskStates[t.name]?.state === 'running')
-  return hit ? { title: hit.title, note: host.taskStates[hit.name].note } : null
+  if (!hit) return null
+  return { title: hit.title, note: host.paused ? '已暫停' : host.taskStates[hit.name].note }
 })
 
 /**
@@ -173,12 +174,15 @@ async function onUpdate() {
 
     <div
       v-if="runningTask"
-      data-task-running
+      :data-task-running="host.paused ? undefined : ''"
       class="chip no-drag live"
-      style="--glow: var(--green)"
+      :style="{ '--glow': host.paused ? 'var(--amber)' : 'var(--green)' }"
       :title="`${runningTask.title}：${runningTask.note}`"
     >
-      <span class="nc-dot live" style="--glow: var(--green)"></span>
+      <span
+        class="nc-dot live"
+        :style="{ '--glow': host.paused ? 'var(--amber)' : 'var(--green)' }"
+      ></span>
       <div class="tx">
         <div class="mn">{{ runningTask.title }}</div>
         <div class="sb">{{ runningTask.note }}</div>

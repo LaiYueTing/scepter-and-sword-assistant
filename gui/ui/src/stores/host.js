@@ -23,6 +23,7 @@ export const useHostStore = defineStore('host', {
     daily: { date: '', rows: [], path: '' },
 
     running: false,
+    paused: false, // 暫停中，人留在當時的畫面
     closing: false, // 結束程序執行中，按鈕全部停用
     // 「虛空裂縫」排隊中或執行中為 true，中斷鈕依此顯示
     riftPending: false,
@@ -84,8 +85,12 @@ export const useHostStore = defineStore('host', {
             this.taskStates[data.name] = { state: data.state, note: data.note }
             if (data.name === 'rift' && data.state !== 'running') this.riftPending = false
             break
+          case 'paused':
+            this.paused = data
+            break
           case 'running':
             this.running = data
+            this.paused = false
             if (!data) {
               this.riftPending = false
               this.status = '待命中'
@@ -159,6 +164,7 @@ export const useHostStore = defineStore('host', {
       this.options = { ...s.options, groups: s.options.groups.filter((g) => g.keys.length) }
       this.tasks = s.tasks
       this.running = s.running
+      this.paused = s.paused
       this.ready = true
       this.loadDaily().catch(() => {})
     },
@@ -176,6 +182,12 @@ export const useHostStore = defineStore('host', {
     /** `wait`：待命啟動，不先跑，等到下一個排定時刻。 */
     async start(once = false, only = '', wait = false) {
       await this.call('start', { once, only, wait })
+    },
+
+    /** 暫停或繼續。暫停要等正在做的動作做完才生效。 */
+    async setPaused(on) {
+      const { paused } = await this.call('pause', { on })
+      this.paused = paused
     },
 
     async stop() {

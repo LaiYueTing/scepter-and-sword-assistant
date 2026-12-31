@@ -5,6 +5,7 @@ import {
   CircleX,
   Clock,
   FolderOpen,
+  Pause,
   Play,
   Settings2,
   SkipForward,
@@ -51,11 +52,13 @@ async function run(once, wait = false) {
  * 結束程序執行中與待更新時鎖住。
  */
 const riftDisabled = computed(
-  () => !host.ready || host.closing || host.updateRequired || riftStarting.value
+  () =>
+    !host.ready || host.closing || host.paused || host.updateRequired || riftStarting.value
 )
 
 const riftHint = computed(() => {
   if (host.closing) return '結束程序執行中：結束前不能開始新的一輪'
+  if (host.paused) return '已暫停：要先按「繼續」才能打虛空裂縫'
   if (host.updateRequired) return `有待安裝的更新：要先更新到 v${host.update.version} 才能開始執行`
   if (!host.ready) return '後端尚未就緒：還在啟動，稍候再試'
   return '執行虛空裂縫剩下的場次，完成後自動離開地圖。請先自己組好隊伍、停在活動地圖上再按。排程等待中也可以按，跑完會回去等下一個時刻'
@@ -84,6 +87,22 @@ async function rift() {
     message.error(e.message)
   } finally {
     riftStarting.value = false
+  }
+}
+
+/** 說明暫停會停在哪裡、停用時的原因。 */
+const pauseHint = computed(() => {
+  if (host.closing) return '結束程序執行中：正在逐層退回家園，不能暫停'
+  if (!host.running) return '沒有在執行：開始執行之後才能暫停'
+  if (host.paused) return '已暫停：從目前的畫面接著執行。暫停期間錯過的排定時刻，30 分鐘內的照常補上'
+  return '做完正在做的動作就停住，不退回家園，可以自己操作遊戲。遊戲內的倒數與戰鬥不會跟著停'
+})
+
+async function togglePause() {
+  try {
+    await host.setPaused(!host.paused)
+  } catch (e) {
+    message.error(e.message)
   }
 }
 
@@ -129,6 +148,22 @@ async function stop() {
         </button>
       </template>
       {{ whyDisabled || '依排程跑一輪就結束，不留在背景等下一個時刻' }}
+    </NTooltip>
+
+    <NTooltip trigger="hover">
+      <template #trigger>
+        <button
+          class="nc-btn"
+          :class="{ 'nc-btn--soft': host.paused }"
+          :disabled="!host.running || host.closing"
+          @click="togglePause"
+        >
+          <Play v-if="host.paused" :size="15" />
+          <Pause v-else :size="15" />
+          {{ host.paused ? '繼續' : '暫停' }}
+        </button>
+      </template>
+      {{ pauseHint }}
     </NTooltip>
 
     <button class="nc-btn" :disabled="!host.running || host.closing" @click="stop">

@@ -17,7 +17,7 @@ TITLE = "杖劍傳說助手"
 
 
 class Tray:
-    """系統匣圖示。`on_show` / `on_stop` / `on_quit` 是三個選單動作，由外殼提供。"""
+    """系統匣圖示。`on_show` / `on_pause` / `on_stop` / `on_quit` 是選單動作，由外殼提供。"""
 
     def __init__(
         self,
@@ -27,12 +27,17 @@ class Tray:
         on_show: Callable[[], None],
         on_stop: Callable[[], None],
         on_quit: Callable[[], None],
+        is_paused: Callable[[], bool] = lambda: False,
+        on_pause: Callable[[], None] = lambda: None,
     ) -> None:
         self._window = window
         self._is_running = is_running
         self._on_show = on_show
         self._on_stop = on_stop
         self._on_quit = on_quit
+        self._is_paused = is_paused
+        self._on_pause = on_pause
+        self._pause_item = None     # 「暫停執行／繼續執行」選單項目
         self._icon = None           # System.Windows.Forms.NotifyIcon
         self._stop_item = None      # 「停止執行」選單項目
         self._balloon_click = None  # BalloonTipClicked 的處理器，只掛一次
@@ -83,6 +88,9 @@ class Tray:
         # 預設項目用粗體：雙擊圖示會做同一件事
         menu.Items[0].Font = _bold(menu.Items[0].Font)
 
+        self._pause_item = menu.Items.Add("暫停執行")
+        self._pause_item.Click += lambda s, e: self._off_ui(self._on_pause)
+
         self._stop_item = menu.Items.Add("停止執行")
         self._stop_item.Click += lambda s, e: self._off_ui(self._on_stop)
 
@@ -116,8 +124,11 @@ class Tray:
             return
         try:
             self._stop_item.Enabled = self._is_running()
+            self._pause_item.Enabled = self._is_running()
+            self._pause_item.Text = "繼續執行" if self._is_paused() else "暫停執行"
         except Exception:
             self._stop_item.Enabled = False
+            self._pause_item.Enabled = False
 
     def notify(self, text: str, on_click: Callable[[], None] | None = None) -> None:
         """氣泡通知。`on_click` 是點擊通知的回呼。

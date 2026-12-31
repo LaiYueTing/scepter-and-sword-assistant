@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue'
-import { CircleCheck, CircleX, Loader } from 'lucide-vue-next'
+import { CircleCheck, CirclePause, CircleX, Loader } from 'lucide-vue-next'
 import { useHostStore } from '../stores/host'
 
 const host = useHostStore()
@@ -8,6 +8,7 @@ const host = useHostStore()
 const tone = computed(() => {
   if (host.fatal) return 'bad'
   if (host.closing) return 'warn'
+  if (host.paused) return 'paused'
   if (host.running) return 'run'
   return 'idle'
 })
@@ -23,6 +24,7 @@ const tone = computed(() => {
       <span v-if="tone === 'run'" class="nc-dot live" style="--glow: var(--green)"></span>
       <CircleX v-else-if="tone === 'bad'" :size="13" />
       <Loader v-else-if="tone === 'warn'" :size="13" class="icon-spin running" />
+      <CirclePause v-else-if="tone === 'paused'" :size="13" />
       <CircleCheck v-else :size="13" />
       <!-- 會一直變的值（副本評級）放這裡，不寫紀錄。 -->
       {{ host.fatal || host.status }}
@@ -37,7 +39,8 @@ const tone = computed(() => {
 .bad {
   color: var(--red);
 }
-.warn {
+.warn,
+.paused {
   color: var(--amber);
 }
 .run {

@@ -288,6 +288,8 @@ def main() -> int:
         is_running=api.is_running,
         on_show=lambda: _restore(window),
         on_stop=lambda: api.stop({}),
+        is_paused=api.is_paused,
+        on_pause=lambda: api.pause({"on": not api.is_paused()}),
         on_quit=lambda: api.win_quit({}),
     )
     tray.install()

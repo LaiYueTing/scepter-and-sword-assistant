@@ -1,5 +1,7 @@
 """探索可用的模擬器，命令列的 `devices` 與介面的「探索」共用。
 
+設定的位址沒有回應時，會在同一個網段找開著同一個埠的主機（IP 被路由器換掉的情況）。
+
 分三段，慢的那段盡量少做：
 
 1. `adb devices`：已經連上的。
@@ -11,6 +13,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
 import socket
 import subprocess
@@ -148,6 +151,52 @@ def probe_ports(host: str, ports: list[int] | None = None,
         return [p for p, ok in results if ok]
 
 
+def _local_addresses() -> list[str]:
+    """這台電腦自己的 IPv4 位址。"""
+    try:
+        return socket.gethostbyname_ex(socket.gethostname())[2]
+    except OSError:
+        return []
+
+
+def lan_networks(host: str) -> list[ipaddress.IPv4Network]:
+    """要找的網段（/24）：設定的位址所在的那一段。
+
+    這台電腦不在那一段時（換過路由器），再加上自己所在的。只找私有網段。
+    """
+    def network(address: str) -> ipaddress.IPv4Network | None:
+        try:
+            ip = ipaddress.IPv4Address(address)
+        except ValueError:              # 主機名稱或 IPv6
+            return None
+        if not ip.is_private or ip.is_loopback or ip.is_link_local:
+            return None
+        return ipaddress.IPv4Network(f"{address}/24", strict=False)
+
+    wanted = network(host)
+    local = [n for n in map(network, _local_addresses()) if n]
+    if wanted and wanted in local:
+        return [wanted]
+    return list(dict.fromkeys(n for n in [wanted, *local] if n))
+
+
+def find_on_lan(host: str, port: int, timeout: float = 0.5) -> list[str]:
+    """在同一個網段找開著 `port` 的主機，回傳位址清單（不含 `host` 自己）。
+
+    ⚠ 每台主機只連這一個埠、只連一次。對同一台連敲多個埠會被防毒判成連接埠掃描（見 probe_ports）。
+    """
+    networks = lan_networks(host)
+    if not networks or not port:
+        return []
+    skip = {host, *_local_addresses()}
+    hosts = [str(ip) for net in networks for ip in net.hosts() if str(ip) not in skip]
+    log.info("%s:%d 沒有回應，在 %s 尋找開著同一個連接埠的裝置", host, port,
+             "、".join(str(n) for n in networks))
+    with ThreadPoolExecutor(max_workers=32) as pool:
+        opened = pool.map(lambda h: _tcp_open(h, port, timeout), hosts)
+        return [h for h, ok in zip(hosts, opened) if ok]
+
+
 def _query(adb: str, serial: str, prop: str, timeout: int) -> str:
     try:
         proc = subprocess.run(
@@ -183,7 +232,8 @@ def scan(device, hosts: list[str] | None = None, connect_new: bool = True,
     `hosts` 沒給時，掃設定檔裡的 host 與本機。
     `deep` 決定遠端主機是否做多埠掃描：
 
-        True   掃候選埠清單，使用者按下「探索」時使用。
+        True   使用者按下「探索」時使用。設定的位址沒有回應時先找同一個網段，
+               找不到才掃候選埠清單。
         False  只敲設定檔裡的那一個埠，開視窗的自動探索使用。
 
     ⚠ 自動探索不可以用 deep=True。本機 127.0.0.1 不受限制（loopback 不出網卡）。
@@ -217,6 +267,12 @@ def scan(device, hosts: list[str] | None = None, connect_new: bool = True,
         if (host == configured_host and configured_port
                 and _tcp_open(host, configured_port, timeout)):
             ports = [configured_port]           # 一次連線，不構成掃描
+        elif deep and host == configured_host and host not in _LOCAL_HOSTS and (
+                moved := find_on_lan(host, configured_port)):
+            # 找到換了位址的那一台，就不必對舊位址掃埠。
+            targets += [f"{h}:{configured_port}" for h in moved
+                        if f"{h}:{configured_port}" not in found]
+            ports = []
         elif deep or host in _LOCAL_HOSTS:
             ports = probe_ports(host, timeout=timeout)
         else:

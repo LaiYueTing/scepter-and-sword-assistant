@@ -50,13 +50,37 @@ const choices = computed(() =>
 )
 
 
+// 使用者按下的那一次要回報結果，開視窗時的自動探索不出聲。
+let asked = false
+
 async function discover() {
+  asked = true
   try {
     await host.discover()
   } catch (e) {
+    asked = false
     message.error(e.message)
   }
 }
+
+watch(
+  () => host.discovering,
+  (busy) => {
+    if (busy || !asked) return
+    asked = false
+    const usable = host.found.filter((f) => f.usable)
+    if (!usable.length) {
+      message.warning('沒有找到可用的裝置：請確認模擬器已開啟，而且允許遠端 ADB 連線', {
+        duration: 6000
+      })
+      return
+    }
+    const { host: addr, port, serial } = host.device
+    const same = usable.some((f) => f.serial === serial || (f.host === addr && f.port === port))
+    if (same) message.success('設定的裝置連得上')
+    else message.info(`找到 ${usable.length} 台裝置，位址和設定檔不同。請從清單選一台套用`, { duration: 6000 })
+  }
+)
 
 async function pick(value) {
   const found = host.found.find((f) => f.serial === value)
@@ -108,7 +132,7 @@ watch(
       <div class="flex-1"></div>
       <button class="nc-btn nc-btn--sm" :disabled="locked || host.discovering" @click="discover">
         <Radar :size="13" :class="{ 'icon-spin running': host.discovering }" />
-        探索
+        {{ host.discovering ? '探索中' : '探索' }}
       </button>
     </div>
 

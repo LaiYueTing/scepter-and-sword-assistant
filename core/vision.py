@@ -11,7 +11,7 @@ import numpy as np
 import yaml
 
 from . import logger
-from .config import resource_file
+from .config import resource_file, resource_files
 
 log = logger.get("vision")
 
@@ -69,6 +69,20 @@ def load_template(name: str) -> np.ndarray:
         f"找不到模板 '{name}'。請用 `python main.py shot` 截圖後，"
         f"裁切目標區塊存成 templates/{stem}.png"
     )
+
+
+def preload_templates() -> int:
+    """把全部模板讀進記憶體，回傳張數。
+
+    ⚠ 打包版的模板在 %TEMP% 的解壓目錄，助手一開好幾天，期間檔案可能被系統的暫存清理刪掉。
+    """
+    names = [p.stem for p in resource_files("templates", "*.png")]
+    for name in names:
+        try:
+            load_template(name)
+        except FileNotFoundError:
+            pass                    # 用到時由規則自己回報
+    return len(names)
 
 
 @lru_cache(maxsize=1)

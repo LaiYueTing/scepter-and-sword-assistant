@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import Callable
 
-from . import logger
+from . import logger, vision
 from .adb import AdbError, Device
 from .config import VERSION, Config, TaskConfig, resource_files
 from .engine import Engine, Script
@@ -143,6 +143,7 @@ class Runner:
         self._titles = {name: s.name for name, s in scripts.items()}
         self.describe_setup()
 
+        vision.preload_templates()
         dev = Device(self.cfg)
 
         # 每個腳本一個引擎，保留規則狀態（觸發次數、sustain 計時），不可每輪重建。

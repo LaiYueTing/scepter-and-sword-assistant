@@ -40,6 +40,8 @@ class Api:
     ⚠ 公開成員必須全部是方法：pywebview 會走訪公開成員。
     """
 
+    _template_cache: dict[str, Any] | None = None      # 見 _template_options
+
     def __init__(self, channel: Channel):
         self._channel = channel
         # ⚠ 底線開頭，pywebview 不會走訪。
@@ -101,11 +103,15 @@ class Api:
 
         ⚠ 範本的值和腳本的 `${鍵:預設}` 是同一組（`tests/test_options_complete.py`）。
         """
+        # ⚠ 讀到一次就留著：打包版的範本在 %TEMP%，執行期間可能被系統的暫存清理刪掉。
+        if Api._template_cache is not None:
+            return dict(Api._template_cache)
         try:
             import yaml
             raw = yaml.safe_load(
                 resource_file(".", "config.example.yaml").read_text(encoding="utf-8"))
-            return dict((raw or {}).get("options") or {})
+            Api._template_cache = dict((raw or {}).get("options") or {})
+            return dict(Api._template_cache)
         except Exception as e:
             log.warning("讀不到設定範本的預設值：%s", e)
             return {}
